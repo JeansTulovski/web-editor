@@ -405,7 +405,7 @@ async function refreshFiles() {
   renderTree();
 }
 
-async function refreshHosts() {
+async function refreshHosts(preferPinned = false) {
   try {
     const data = await api("/api/hosts");
     state.hosts = data.hosts || [];
@@ -447,7 +447,10 @@ async function refreshHosts() {
       (id && dirHosts.some((h) => h.id === id));
 
     const lastSaved = localStorage.getItem("editor-last-host") || "";
-    if (isValidChoice(state.currentHost)) {
+    if (preferPinned && fileHosts.length > 0) {
+      state.currentHost = PINNED_HOST_VALUE;
+      els.hostSelect.value = PINNED_HOST_VALUE;
+    } else if (isValidChoice(state.currentHost)) {
       els.hostSelect.value = state.currentHost;
     } else if (isValidChoice(lastSaved)) {
       state.currentHost = lastSaved;
@@ -536,6 +539,7 @@ async function openFile(path, targetLine = null, hostOverride = null) {
     state.rulesRenderLimit = 300;
     const hostObj = state.hosts.find((h) => h.id === targetHost);
     if (hostObj && hostObj.target_type === "file") {
+      localStorage.setItem("editor-last-pinned-id", hostObj.id);
       els.currentPath.textContent = `${hostObj.name} (${hostObj.root_dir})`;
       els.currentPath.title = `${hostObj.username}@${hostObj.host}:${hostObj.root_dir}`;
     } else {
@@ -1617,10 +1621,19 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Init
-refreshHosts().then(async () => {
+refreshHosts(true).then(async () => {
   await refreshFiles();
   if (state.localWorkspaceEnabled) {
     await refreshGitStatus();
+  }
+  if (state.currentHost === PINNED_HOST_VALUE && !state.currentPath) {
+    const fileHosts = state.hosts.filter((h) => h.target_type === "file");
+    if (fileHosts.length) {
+      const lastPinnedId = localStorage.getItem("editor-last-pinned-id") || "";
+      const target = fileHosts.find((h) => h.id === lastPinnedId) || fileHosts[0];
+      const fileName = target.root_dir.split("/").filter(Boolean).pop() || target.root_dir;
+      await openFile(fileName, null, target.id);
+    }
   }
 });
 checkAppUpdate(false);
