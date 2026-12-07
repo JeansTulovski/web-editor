@@ -251,8 +251,39 @@
     return chunks.join("\n");
   }
 
+  function renderHighlightedRange(lines, startIdx, endIdx, filePath, diagnostics) {
+    const lang = detectLanguage(filePath);
+    const diagMap = diagnostics instanceof Map ? diagnostics : new Map();
+    const safeStart = Math.max(0, startIdx | 0);
+    const safeEnd = Math.min(lines.length, Math.max(safeStart, endIdx | 0));
+    const chunks = new Array(safeEnd - safeStart);
+
+    for (let i = safeStart; i < safeEnd; i += 1) {
+      const lineNo = i + 1;
+      const raw = lines[i] || "";
+      const diag = diagMap.get(lineNo);
+      let lineCls = "hl-line";
+      if (diag) {
+        lineCls += diag.level === "err" ? " hl-line-err" : " hl-line-warn";
+      }
+      const body =
+        raw.length === 0
+          ? "\u200b"
+          : raw.length > 5000
+          ? escapeHtml(raw)
+          : highlightByLanguage(lang, raw);
+      const note = diag
+        ? `<span class="hl-note ${diag.level === "err" ? "hl-note-err" : "hl-note-warn"}">  ← ${escapeHtml(diag.message)}</span>`
+        : "";
+      chunks[i - safeStart] = `<span class="${lineCls}">${body}${note}</span>`;
+    }
+
+    return chunks.join("");
+  }
+
   global.renderHighlightedCode = renderHighlightedCode;
+  global.renderHighlightedRange = renderHighlightedRange;
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { detectLanguage, renderHighlightedCode };
+    module.exports = { detectLanguage, renderHighlightedCode, renderHighlightedRange };
   }
 })(typeof window !== "undefined" ? window : globalThis);

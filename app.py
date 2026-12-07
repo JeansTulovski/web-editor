@@ -977,10 +977,10 @@ class EditorHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/file":
                 rel = str(body.get("path", "")).strip()
                 host_id = str(body.get("host", "local")).strip() or "local"
-                if not rel:
-                    raise ValueError("文件路径不能为空")
                 content = str(body.get("content", ""))
                 if host_id == "local":
+                    if not rel:
+                        raise ValueError("文件路径不能为空")
                     target = resolve_safe_path(rel, root)
                     _ensure_not_history_path(root, target)
                     snapshot = create_history_snapshot(root, target, new_content=content) if target.is_file() else None
@@ -989,6 +989,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                     norm_rel = rel
                 else:
                     host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    if host_cfg.get("target_type") != "file" and not rel:
+                        raise ValueError("文件路径不能为空")
                     old_content, norm_rel = remote_hosts.write_remote_file(host_cfg, rel, content)
                     snapshot = (
                         create_history_snapshot_from_content(

@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover
 
 HOSTS_FILE_NAME = ".editor-hosts.json"
 HOST_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+VALID_TARGET_TYPES = {"dir", "file"}
 MAX_REMOTE_TREE_DEPTH = 6
 MAX_REMOTE_TREE_ITEMS = 1500
 MAX_REMOTE_SEARCH_FILE_SIZE = 1024 * 1024
@@ -78,6 +79,9 @@ def _parse_ignore_paths(raw: Any) -> list[str]:
 
 
 def sanitize_host(h: dict[str, Any]) -> dict[str, Any]:
+    target_type = h.get("target_type", "dir")
+    if target_type not in VALID_TARGET_TYPES:
+        target_type = "dir"
     return {
         "id": h.get("id", ""),
         "name": h.get("name", ""),
@@ -86,6 +90,7 @@ def sanitize_host(h: dict[str, Any]) -> dict[str, Any]:
         "username": h.get("username", ""),
         "auth_type": h.get("auth_type", "password"),
         "key_path": h.get("key_path", ""),
+        "target_type": target_type,
         "root_dir": h.get("root_dir", "/"),
         "ignore_paths": _parse_ignore_paths(h.get("ignore_paths")),
         "has_password": bool(h.get("password")),
@@ -110,6 +115,13 @@ def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | 
     name = str(payload.get("name", "")).strip()
     host = str(payload.get("host", "")).strip()
     username = str(payload.get("username", "")).strip()
+    target_type = str(
+        payload.get("target_type")
+        or (existing.get("target_type") if existing else "dir")
+        or "dir"
+    ).strip().lower()
+    if target_type not in VALID_TARGET_TYPES:
+        raise ValueError("路径类型仅支持 dir 或 file")
     root_dir = posixpath.normpath(str(payload.get("root_dir", "/")).strip() or "/")
     auth_type = str(payload.get("auth_type", "password")).strip().lower()
     key_path = str(payload.get("key_path", "")).strip()
@@ -124,7 +136,9 @@ def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | 
     if not name or not host or not username:
         raise ValueError("主机名称、IP/域名和用户名不能为空")
     if not root_dir.startswith("/"):
-        raise ValueError("远程根目录必须是绝对路径（以 / 开头）")
+        raise ValueError("远程路径必须是绝对路径（以 / 开头）")
+    if target_type == "file" and (root_dir == "/" or not posixpath.basename(root_dir)):
+        raise ValueError("单个文件类型必须填写具体的文件路径（例如 /etc/openclash/config.yaml）")
     if auth_type not in {"password", "key"}:
         raise ValueError("认证方式仅支持 password 或 key")
     if auth_type == "key" and not key_path:
@@ -150,7 +164,9 @@ def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | 
     elif not HOST_ID_RE.fullmatch(host_id):
         raise ValueError("主机 ID 仅支持字母、数字、下划线和短横线")
 
-    if "ignore_paths" in payload:
+    if target_type == "file":
+        ignore_paths = []
+    elif "ignore_paths" in payload:
         ignore_paths = _parse_ignore_paths(payload.get("ignore_paths"))
     elif existing:
         ignore_paths = _parse_ignore_paths(existing.get("ignore_paths"))
@@ -167,6 +183,7 @@ def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | 
         "password": password,
         "key_path": key_path,
         "passphrase": passphrase,
+        "target_type": target_type,
         "root_dir": root_dir,
         "ignore_paths": ignore_paths,
     }
@@ -283,14 +300,22 @@ def open_sftp_session(host_cfg: dict[str, Any], timeout: int = 10) -> Iterator[A
 
 
 def test_remote_host(host_cfg: dict[str, Any]) -> dict[str, Any]:
+    target_type = host_cfg.get("target_type", "dir")
     root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
     with open_sftp_session(host_cfg) as sftp:
         try:
             st = sftp.stat(root_dir)
         except Exception as exc:
-            raise ValueError(f"远程根目录不可访问 ({root_dir}): {exc}") from exc
-        if not stat.S_ISDIR(st.st_mode or 0):
-            raise ValueError(f"远程根路径不是目录: {root_dir}")
+            raise ValueError(f"远程路径不可访问 ({root_dir}): {exc}") from exc
+        mode = st.st_mode or 0
+        if target_type == "file":
+            if stat.S_ISDIR(mode):
+                raise ValueError(f"远程路径是目录而非文件（请将类型改为目录）: {root_dir}")
+            if not stat.S_ISREG(mode):
+                raise ValueError(f"远程路径不是普通文件: {root_dir}")
+            return {"ok": True, "message": f"连接成功，远程文件 {root_dir} 可用"}
+        if not stat.S_ISDIR(mode):
+            raise ValueError(f"远程路径是文件而非目录（请将类型改为单个文件）: {root_dir}")
     return {"ok": True, "message": f"连接成功，远程目录 {root_dir} 可用"}
 
 
@@ -317,6 +342,25 @@ def build_remote_file_tree(
     is_allowed_file_fn: Callable[[Path], bool],
 ) -> list[dict[str, Any]]:
     root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    if host_cfg.get("target_type") == "file":
+        name = posixpath.basename(root_dir)
+        with open_sftp_session(host_cfg) as sftp:
+            try:
+                st = sftp.stat(root_dir)
+            except OSError as exc:
+                raise ValueError(f"远程文件不存在: {root_dir}") from exc
+            if stat.S_ISDIR(st.st_mode or 0):
+                raise ValueError(f"远程路径是目录而非文件: {root_dir}")
+            return [
+                {
+                    "name": name,
+                    "path": name,
+                    "type": "file",
+                    "ext": Path(name).suffix.lower(),
+                    "size": int(st.st_size or 0),
+                    "mtime": int(st.st_mtime or 0),
+                }
+            ]
     ignore_paths = set(_parse_ignore_paths(host_cfg.get("ignore_paths")))
     counter = {"count": 0}
 
@@ -370,9 +414,15 @@ def build_remote_file_tree(
 
 
 def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]:
-    target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
-    if not norm_rel:
-        raise ValueError("文件路径不能为空")
+    if host_cfg.get("target_type") == "file":
+        target = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+        norm_rel = posixpath.basename(target)
+        if not norm_rel:
+            raise ValueError("远程文件路径无效")
+    else:
+        target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+        if not norm_rel:
+            raise ValueError("文件路径不能为空")
     with open_sftp_session(host_cfg) as sftp:
         try:
             st = sftp.stat(target)
@@ -389,9 +439,15 @@ def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]
 
 
 def write_remote_file(host_cfg: dict[str, Any], rel_path: str, content: str) -> tuple[str | None, str]:
-    target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
-    if not norm_rel:
-        raise ValueError("文件路径不能为空")
+    if host_cfg.get("target_type") == "file":
+        target = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+        norm_rel = posixpath.basename(target)
+        if not norm_rel:
+            raise ValueError("远程文件路径无效")
+    else:
+        target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+        if not norm_rel:
+            raise ValueError("文件路径不能为空")
     with open_sftp_session(host_cfg) as sftp:
         old_content: str | None = None
         try:

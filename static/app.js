@@ -2,15 +2,21 @@ const state = {
   tree: [],
   localWorkspaceEnabled: false,
   currentHost: "",
+  activeFileHost: "",
   hosts: [],
   currentPath: "",
   savedContent: "",
   mode: "code",
   expandedDirs: new Set(),
   diagnostics: new Map(),
+  editorLines: [""],
+  virtualRange: { start: -1, end: -1 },
+  rulesRenderLimit: 300,
 };
 
 const els = {
+  pinnedFilesSection: document.getElementById("pinned-files-section"),
+  pinnedFiles: document.getElementById("pinned-files"),
   fileTree: document.getElementById("file-tree"),
   searchInput: document.getElementById("global-search"),
   searchResults: document.getElementById("search-results"),
@@ -55,7 +61,10 @@ const els = {
   hostPort: document.getElementById("host-port"),
   hostUser: document.getElementById("host-acct"),
   hostAuthType: document.getElementById("host-auth-type"),
+  hostTargetType: document.getElementById("host-target-type"),
+  hostRootLabel: document.getElementById("host-root-label"),
   hostRootDir: document.getElementById("host-root-dir"),
+  hostIgnoreRow: document.getElementById("host-ignore-row"),
   hostPasswordRow: document.getElementById("host-password-row"),
   hostPassword: document.getElementById("host-cred"),
   hostKeyFields: document.getElementById("host-key-fields"),
@@ -73,6 +82,9 @@ const els = {
   sidebarBackdrop: document.getElementById("sidebar-backdrop"),
   btnFontReset: document.getElementById("btn-font-reset"),
   mobileFabGroup: document.getElementById("mobile-fab-group"),
+  findBar: document.getElementById("find-bar"),
+  findInput: document.getElementById("find-input"),
+  findCount: document.getElementById("find-count"),
 };
 
 async function api(url, options = {}) {
@@ -110,31 +122,59 @@ function updateDirtyBadge() {
   }
 }
 
-function updateLineNumbers() {
-  const count = els.editor.value.split("\n").length || 1;
-  const parts = new Array(count);
-  for (let i = 1; i <= count; i += 1) {
-    const diag = state.diagnostics.get(i);
-    const cls = diag ? (diag.level === "err" ? "ln ln-err" : "ln ln-warn") : "ln";
-    parts[i - 1] = `<span class="${cls}">${i}</span>`;
-  }
-  els.lineNumbers.innerHTML = parts.join("\n");
+function syncEditorLines() {
+  state.editorLines = els.editor.value.split("\n");
+  if (!state.editorLines.length) state.editorLines = [""];
 }
 
-let highlightRaf = 0;
+let virtualRaf = 0;
+function renderVirtualEditor(force = false) {
+  const lines = state.editorLines;
+  const total = lines.length || 1;
+  const lh = currentLineHeight || 20;
+  const scrollTop = els.editor.scrollTop || 0;
+  const viewH = els.editor.clientHeight || 600;
+  const buffer = 40;
+  const start = Math.max(0, Math.floor(scrollTop / lh) - buffer);
+  const end = Math.min(total, Math.ceil((scrollTop + viewH) / lh) + buffer);
+
+  if (!force && state.virtualRange.start === start && state.virtualRange.end === end) {
+    return;
+  }
+  state.virtualRange = { start, end };
+
+  const topPad = start * lh;
+  const bottomPad = Math.max(0, (total - end) * lh);
+
+  const lnParts = new Array(end - start);
+  for (let i = start; i < end; i += 1) {
+    const lineNo = i + 1;
+    const diag = state.diagnostics.get(lineNo);
+    const cls = diag ? (diag.level === "err" ? "ln ln-err" : "ln ln-warn") : "ln";
+    lnParts[i - start] = `<span class="${cls}">${lineNo}</span>`;
+  }
+  els.lineNumbers.innerHTML = `<div class="ln-inner" style="padding-top:${topPad}px;padding-bottom:${bottomPad}px;">${lnParts.join("")}</div>`;
+
+  if (typeof window.renderHighlightedRange === "function") {
+    const hlHtml = window.renderHighlightedRange(lines, start, end, state.currentPath, state.diagnostics);
+    els.codeHighlight.innerHTML = `<div class="hl-inner" style="padding-top:${topPad}px;padding-bottom:${bottomPad}px;">${hlHtml}</div>`;
+  }
+  els.lineNumbers.scrollTop = scrollTop;
+  els.codeHighlight.scrollTop = scrollTop;
+  els.codeHighlight.scrollLeft = els.editor.scrollLeft;
+}
+
+function updateLineNumbers() {
+  syncEditorLines();
+  renderVirtualEditor(true);
+}
+
 function updateHighlight() {
-  if (highlightRaf) cancelAnimationFrame(highlightRaf);
-  highlightRaf = requestAnimationFrame(() => {
-    highlightRaf = 0;
-    if (typeof window.renderHighlightedCode === "function") {
-      els.codeHighlight.innerHTML = window.renderHighlightedCode(
-        els.editor.value,
-        state.currentPath,
-        state.diagnostics
-      );
-      els.codeHighlight.scrollTop = els.editor.scrollTop;
-      els.codeHighlight.scrollLeft = els.editor.scrollLeft;
-    }
+  if (virtualRaf) cancelAnimationFrame(virtualRaf);
+  virtualRaf = requestAnimationFrame(() => {
+    virtualRaf = 0;
+    syncEditorLines();
+    renderVirtualEditor(true);
   });
 }
 
@@ -142,10 +182,11 @@ let autoValidateTimer = 0;
 function scheduleAutoValidate() {
   if (autoValidateTimer) clearTimeout(autoValidateTimer);
   if (!state.currentPath) return;
+  const delay = state.editorLines.length > 1000 ? 900 : 500;
   autoValidateTimer = setTimeout(() => {
     autoValidateTimer = 0;
     validateCurrent();
-  }, 500);
+  }, delay);
 }
 
 function updateCursorPos() {
@@ -212,14 +253,44 @@ function renderTreeNodes(nodes, depth = 0) {
   return frag;
 }
 
+function renderPinnedFiles() {
+  if (!els.pinnedFiles || !els.pinnedFilesSection) return;
+  const fileHosts = state.hosts.filter((h) => h.target_type === "file");
+  els.pinnedFilesSection.classList.toggle("hidden", fileHosts.length === 0);
+  els.pinnedFiles.innerHTML = "";
+  for (const h of fileHosts) {
+    const fileName = h.root_dir.split("/").filter(Boolean).pop() || h.root_dir;
+    const item = document.createElement("div");
+    const isActive = state.activeFileHost === h.id && state.currentPath === fileName;
+    item.className = "pinned-file-item" + (isActive ? " active" : "");
+    item.title = `${h.username}@${h.host}:${h.root_dir}`;
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "pinned-file-name";
+    nameSpan.textContent = `📄 ${h.name}`;
+
+    const hostSpan = document.createElement("span");
+    hostSpan.className = "pinned-file-host";
+    hostSpan.textContent = fileName;
+
+    item.appendChild(nameSpan);
+    item.appendChild(hostSpan);
+    item.addEventListener("click", () => openFile(fileName, null, h.id));
+    els.pinnedFiles.appendChild(item);
+  }
+}
+
 function renderTree() {
   els.fileTree.innerHTML = "";
+  const hasPinned = state.hosts.some((h) => h.target_type === "file");
   if (!state.currentHost) {
-    els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">尚未配置远程主机，请点击上方「主机」按钮添加</div>';
+    els.fileTree.innerHTML = hasPinned
+      ? '<div class="muted" style="padding:12px;">暂无目录工作区，可在「主机」中添加目录</div>'
+      : '<div class="muted" style="padding:12px;">尚未配置远程主机，请点击上方「主机」按钮添加</div>';
     return;
   }
   if (!state.tree.length) {
-    els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">目录为空，点击右上角「+ 文件」开始</div>';
+    els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">目录为空</div>';
     return;
   }
   els.fileTree.appendChild(renderTreeNodes(state.tree));
@@ -247,6 +318,7 @@ async function refreshHosts() {
     state.localWorkspaceEnabled = Boolean(data.local_workspace_enabled);
     els.btnGit.classList.toggle("hidden", !state.localWorkspaceEnabled);
 
+    const dirHosts = state.hosts.filter((h) => h.target_type !== "file");
     els.hostSelect.innerHTML = "";
     if (state.localWorkspaceEnabled) {
       const localOpt = document.createElement("option");
@@ -254,22 +326,24 @@ async function refreshHosts() {
       localOpt.textContent = "本地工作区";
       els.hostSelect.appendChild(localOpt);
     }
-    for (const h of state.hosts) {
+    for (const h of dirHosts) {
       const opt = document.createElement("option");
       opt.value = h.id;
       opt.textContent = `🌐 ${h.name} (${h.host})`;
       els.hostSelect.appendChild(opt);
     }
-    if (!state.localWorkspaceEnabled && !state.hosts.length) {
+    const hasDirSource = state.localWorkspaceEnabled || dirHosts.length > 0;
+    els.hostSelect.classList.toggle("hidden", !hasDirSource);
+    if (!hasDirSource) {
       const emptyOpt = document.createElement("option");
       emptyOpt.value = "";
-      emptyOpt.textContent = "请先添加远程主机";
+      emptyOpt.textContent = "暂无目录主机";
       els.hostSelect.appendChild(emptyOpt);
     }
 
     const isValidChoice = (id) =>
       (id === "local" && state.localWorkspaceEnabled) ||
-      (id && state.hosts.some((h) => h.id === id));
+      (id && dirHosts.some((h) => h.id === id));
 
     const lastSaved = localStorage.getItem("editor-last-host") || "";
     if (isValidChoice(state.currentHost)) {
@@ -277,8 +351,8 @@ async function refreshHosts() {
     } else if (isValidChoice(lastSaved)) {
       state.currentHost = lastSaved;
       els.hostSelect.value = lastSaved;
-    } else if (state.hosts.length) {
-      state.currentHost = state.hosts[0].id;
+    } else if (dirHosts.length) {
+      state.currentHost = dirHosts[0].id;
       els.hostSelect.value = state.currentHost;
     } else if (state.localWorkspaceEnabled) {
       state.currentHost = "local";
@@ -290,6 +364,7 @@ async function refreshHosts() {
     if (state.currentHost) {
       localStorage.setItem("editor-last-host", state.currentHost);
     }
+    renderPinnedFiles();
   } catch (err) {
     setStatus(err.message, "err");
   }
@@ -343,22 +418,39 @@ function setMobileSidebar(open) {
   if (els.sidebarBackdrop) els.sidebarBackdrop.classList.toggle("hidden", !open);
 }
 
-async function openFile(path, targetLine = null) {
+async function openFile(path, targetLine = null, hostOverride = null) {
+  const targetHost = hostOverride || state.currentHost;
+  if (!targetHost) {
+    setStatus("请先选择或添加远程主机", "warn");
+    return;
+  }
   if (isDirty() && !confirm("当前文件有未保存修改，确定切换吗？")) return;
   try {
-    const data = await api(`/api/file?path=${encodeURIComponent(path)}&host=${encodeURIComponent(state.currentHost)}`);
+    const data = await api(`/api/file?path=${encodeURIComponent(path)}&host=${encodeURIComponent(targetHost)}`);
+    state.activeFileHost = targetHost;
     state.currentPath = data.path;
     state.savedContent = data.content;
-    els.currentPath.textContent = data.path;
+    state.rulesRenderLimit = 300;
+    const hostObj = state.hosts.find((h) => h.id === targetHost);
+    if (hostObj && hostObj.target_type === "file") {
+      els.currentPath.textContent = `${hostObj.name} · ${data.path}`;
+      els.currentPath.title = `${hostObj.username}@${hostObj.host}:${hostObj.root_dir}`;
+    } else {
+      els.currentPath.textContent = data.path;
+      els.currentPath.title = data.path;
+    }
     els.editor.value = data.content;
     updateLineNumbers();
-    updateHighlight();
     updateDirtyBadge();
+    renderPinnedFiles();
     renderTree();
     applyValidation(data.validation);
     switchMode(state.mode);
     if (targetLine && state.mode === "code") {
       jumpToLine(targetLine);
+    }
+    if (els.findBar && !els.findBar.classList.contains("hidden")) {
+      runInFileFind(false);
     }
     setMobileSidebar(false);
   } catch (err) {
@@ -367,22 +459,28 @@ async function openFile(path, targetLine = null) {
 }
 
 function jumpToLine(lineNum) {
-  const lines = els.editor.value.split("\n");
+  const lines = state.editorLines;
+  const clampedLine = Math.max(1, Math.min(lines.length, Number(lineNum) || 1));
   let offset = 0;
-  for (let i = 0; i < Math.min(lineNum - 1, lines.length); i += 1) {
+  for (let i = 0; i < clampedLine - 1; i += 1) {
     offset += lines[i].length + 1;
   }
+  const lh = currentLineHeight || 20;
+  const targetScroll = Math.max(0, (clampedLine - 1) * lh - (els.editor.clientHeight || 400) / 3);
+  els.editor.scrollTop = targetScroll;
   els.editor.focus();
   els.editor.setSelectionRange(offset, offset);
+  renderVirtualEditor(true);
   updateCursorPos();
 }
 
 async function saveCurrentFile() {
   if (!state.currentPath) return;
+  const targetHost = state.activeFileHost || state.currentHost;
   try {
     const data = await api("/api/file", {
       method: "POST",
-      body: JSON.stringify({ host: state.currentHost, path: state.currentPath, content: els.editor.value }),
+      body: JSON.stringify({ host: targetHost, path: state.currentPath, content: els.editor.value }),
     });
     state.savedContent = els.editor.value;
     updateDirtyBadge();
@@ -436,9 +534,15 @@ async function renderRulesTable() {
   const lines = els.editor.value.split("\n");
   els.rulesTbody.innerHTML = "";
 
+  const matched = [];
   for (const item of analysis.entries) {
     if (item.kind === "empty") continue;
     if (filter && !item.raw.toLowerCase().includes(filter)) continue;
+    matched.push(item);
+  }
+  const visibleItems = matched.slice(0, state.rulesRenderLimit);
+
+  for (const item of visibleItems) {
 
     const tr = document.createElement("tr");
     const tdLine = document.createElement("td");
@@ -512,6 +616,24 @@ async function renderRulesTable() {
     tr.appendChild(tdOps);
     els.rulesTbody.appendChild(tr);
   }
+
+  if (matched.length > visibleItems.length) {
+    const moreTr = document.createElement("tr");
+    const moreTd = document.createElement("td");
+    moreTd.colSpan = 4;
+    moreTd.style.textAlign = "center";
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "btn";
+    moreBtn.textContent = `还有 ${matched.length - visibleItems.length} 条未显示 — 加载更多 (+300)`;
+    moreBtn.addEventListener("click", () => {
+      state.rulesRenderLimit += 300;
+      renderRulesTable();
+    });
+    moreTd.appendChild(moreBtn);
+    moreTr.appendChild(moreTd);
+    els.rulesTbody.appendChild(moreTr);
+  }
 }
 
 function renderMarkdownPreview(text) {
@@ -549,10 +671,17 @@ els.editor.addEventListener("input", () => {
 });
 els.editor.addEventListener("click", updateCursorPos);
 els.editor.addEventListener("keyup", updateCursorPos);
+let scrollVirtualRaf = 0;
 els.editor.addEventListener("scroll", () => {
   els.lineNumbers.scrollTop = els.editor.scrollTop;
   els.codeHighlight.scrollTop = els.editor.scrollTop;
   els.codeHighlight.scrollLeft = els.editor.scrollLeft;
+  if (!scrollVirtualRaf) {
+    scrollVirtualRaf = requestAnimationFrame(() => {
+      scrollVirtualRaf = 0;
+      renderVirtualEditor(false);
+    });
+  }
 });
 els.editor.addEventListener("keydown", (e) => {
   if (e.key === "Tab") {
@@ -758,8 +887,9 @@ async function openHistoryModal() {
   els.historyList.innerHTML = '<div class="muted" style="padding:12px;">加载中...</div>';
   els.historyModal.classList.remove("hidden");
 
+  const targetHost = state.activeFileHost || state.currentHost;
   try {
-    const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(state.currentHost)}`);
+    const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(targetHost)}`);
     const versions = data.versions || [];
     els.historyList.innerHTML = "";
     if (!versions.length) {
@@ -792,7 +922,7 @@ async function openHistoryModal() {
       btnPreview.addEventListener("click", async () => {
         try {
           const res = await api(
-            `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(state.currentHost)}`
+            `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(targetHost)}`
           );
           els.historyPreviewTitle.textContent = `快照内容：${item.label}`;
           renderHistoryPreview(res.content, state.currentPath);
@@ -811,7 +941,7 @@ async function openHistoryModal() {
         try {
           const res = await api("/api/history/restore", {
             method: "POST",
-            body: JSON.stringify({ host: state.currentHost, path: state.currentPath, version: item.version }),
+            body: JSON.stringify({ host: targetHost, path: state.currentPath, version: item.version }),
           });
           els.editor.value = res.content;
           state.savedContent = res.content;
@@ -835,7 +965,7 @@ async function openHistoryModal() {
         if (!confirm(`确定彻底删除快照 ${item.label} 吗？删除后无法恢复。`)) return;
         try {
           await api(
-            `/api/history?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(state.currentHost)}`,
+            `/api/history?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(targetHost)}`,
             { method: "DELETE" }
           );
           await openHistoryModal();
@@ -863,7 +993,7 @@ els.btnHistoryClear.addEventListener("click", async () => {
   if (!confirm(`确定彻底清空 ${state.currentPath} 的全部历史快照吗？删除后无法恢复。`)) return;
   try {
     const res = await api(
-      `/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(state.currentHost)}`,
+      `/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(state.activeFileHost || state.currentHost)}`,
       { method: "DELETE" }
     );
     await openHistoryModal();
@@ -885,12 +1015,26 @@ function toggleHostAuthFields() {
   els.hostKeyFields.classList.toggle("hidden", !isKey);
 }
 
+function toggleHostTargetFields() {
+  const isFile = els.hostTargetType && els.hostTargetType.value === "file";
+  if (els.hostRootLabel) {
+    els.hostRootLabel.textContent = isFile ? "远程文件路径" : "远程目录";
+  }
+  if (els.hostRootDir) {
+    els.hostRootDir.placeholder = isFile ? "/etc/openclash/config.yaml" : "/etc/openclash";
+  }
+  if (els.hostIgnoreRow) {
+    els.hostIgnoreRow.classList.toggle("hidden", isFile);
+  }
+}
+
 function resetHostForm() {
   els.hostId.value = "";
   els.hostName.value = "";
   els.hostIp.value = "";
   els.hostPort.value = "22";
   els.hostUser.value = "";
+  if (els.hostTargetType) els.hostTargetType.value = "dir";
   els.hostRootDir.value = "/etc";
   els.hostAuthType.value = "password";
   els.hostPassword.value = "";
@@ -899,9 +1043,11 @@ function resetHostForm() {
   els.hostIgnorePaths.value = "";
   els.hostTestMsg.classList.add("hidden");
   toggleHostAuthFields();
+  toggleHostTargetFields();
 }
 
 function collectHostPayload() {
+  const targetType = els.hostTargetType ? els.hostTargetType.value : "dir";
   return {
     id: els.hostId.value.trim(),
     name: els.hostName.value.trim(),
@@ -912,8 +1058,9 @@ function collectHostPayload() {
     password: els.hostPassword.value,
     key_path: els.hostKeyPath.value.trim(),
     passphrase: els.hostPassphrase.value,
+    target_type: targetType,
     root_dir: els.hostRootDir.value.trim() || "/",
-    ignore_paths: els.hostIgnorePaths.value.trim(),
+    ignore_paths: targetType === "file" ? "" : els.hostIgnorePaths.value.trim(),
   };
 }
 
@@ -928,7 +1075,9 @@ function renderHostsModalList() {
     row.className = "host-item";
 
     const info = document.createElement("div");
-    info.innerHTML = `<strong>${h.name}</strong> <span class="muted">${h.username}@${h.host}:${h.port} · ${h.root_dir}</span>`;
+    const isFile = h.target_type === "file";
+    const typeTag = `<span class="host-type-tag ${isFile ? "tag-file" : ""}">${isFile ? "文件" : "目录"}</span>`;
+    info.innerHTML = `${typeTag}<strong>${h.name}</strong> <span class="muted">${h.username}@${h.host}:${h.port} · ${h.root_dir}</span>`;
 
     const ops = document.createElement("div");
     ops.className = "history-actions";
@@ -944,6 +1093,7 @@ function renderHostsModalList() {
       els.hostPort.value = String(h.port);
       els.hostUser.value = h.username;
       els.hostAuthType.value = h.auth_type || "password";
+      if (els.hostTargetType) els.hostTargetType.value = h.target_type === "file" ? "file" : "dir";
       els.hostRootDir.value = h.root_dir || "/";
       els.hostPassword.value = "";
       els.hostKeyPath.value = h.key_path || "";
@@ -951,6 +1101,7 @@ function renderHostsModalList() {
       els.hostIgnorePaths.value = (h.ignore_paths || []).join(", ");
       els.hostTestMsg.classList.add("hidden");
       toggleHostAuthFields();
+      toggleHostTargetFields();
     });
 
     const btnDel = document.createElement("button");
@@ -961,16 +1112,18 @@ function renderHostsModalList() {
       if (!confirm(`确定删除远程主机「${h.name}」吗？`)) return;
       try {
         await api(`/api/hosts?id=${encodeURIComponent(h.id)}`, { method: "DELETE" });
-        if (state.currentHost === h.id) {
-          state.currentHost = "local";
-          state.currentPath = "";
-          state.savedContent = "";
-          state.diagnostics = new Map();
-          els.editor.value = "";
-          updateLineNumbers();
-          updateHighlight();
-          els.currentPath.textContent = "未选择文件";
-          showPane("empty");
+        if (state.activeFileHost === h.id || state.currentHost === h.id) {
+          if (state.currentHost === h.id) state.currentHost = "";
+          if (state.activeFileHost === h.id) {
+            state.activeFileHost = "";
+            state.currentPath = "";
+            state.savedContent = "";
+            state.diagnostics = new Map();
+            els.editor.value = "";
+            updateLineNumbers();
+            els.currentPath.textContent = "未选择文件";
+            showPane("empty");
+          }
         }
         await refreshHosts();
         renderHostsModalList();
@@ -991,23 +1144,27 @@ function renderHostsModalList() {
 
 els.hostSelect.addEventListener("change", async () => {
   const nextHost = els.hostSelect.value;
-  if (isDirty() && !confirm("当前文件有未保存修改，确定切换主机吗？")) {
+  const editingDirFile = state.activeFileHost && state.activeFileHost === state.currentHost;
+  if (editingDirFile && isDirty() && !confirm("当前文件有未保存修改，确定切换目录吗？")) {
     els.hostSelect.value = state.currentHost;
     return;
   }
   state.currentHost = nextHost;
   if (nextHost) localStorage.setItem("editor-last-host", nextHost);
-  state.currentPath = "";
-  state.savedContent = "";
   state.expandedDirs.clear();
-  els.editor.value = "";
-  els.currentPath.textContent = "未选择文件";
   els.searchResults.classList.add("hidden");
-  updateDirtyBadge();
-  showPane("empty");
+  if (editingDirFile) {
+    state.activeFileHost = "";
+    state.currentPath = "";
+    state.savedContent = "";
+    els.editor.value = "";
+    els.currentPath.textContent = "未选择文件";
+    updateDirtyBadge();
+    showPane("empty");
+  }
   try {
     await refreshFiles();
-    setStatus(nextHost === "local" ? "已切换到本地工作区" : "已切换到远程主机", "ok");
+    setStatus(nextHost === "local" ? "已切换到本地工作区" : "已切换目录工作区", "ok");
   } catch (err) {
     setStatus(err.message, "err");
   }
@@ -1024,6 +1181,7 @@ els.hostsModal.addEventListener("click", (e) => {
   if (e.target === els.hostsModal) els.hostsModal.classList.add("hidden");
 });
 els.hostAuthType.addEventListener("change", toggleHostAuthFields);
+if (els.hostTargetType) els.hostTargetType.addEventListener("change", toggleHostTargetFields);
 document.getElementById("btn-host-reset").addEventListener("click", resetHostForm);
 
 document.getElementById("btn-host-test").addEventListener("click", async () => {
@@ -1050,6 +1208,7 @@ document.getElementById("btn-host-save").addEventListener("click", async () => {
       body: JSON.stringify(collectHostPayload()),
     });
     await refreshHosts();
+    await refreshFiles();
     renderHostsModalList();
     resetHostForm();
     setStatus(`已保存主机 ${res.host.name}`, "ok");
@@ -1130,13 +1289,17 @@ const MIN_FONT_SIZE = 10;
 const MAX_FONT_SIZE = 22;
 const DEFAULT_FONT_SIZE = 13;
 let currentFontSize = DEFAULT_FONT_SIZE;
+let currentLineHeight = Math.round(DEFAULT_FONT_SIZE * 1.55);
 
 function applyEditorFontSize(size) {
   const clamped = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(size)));
   currentFontSize = clamped;
+  currentLineHeight = Math.round(clamped * 1.55);
   document.documentElement.style.setProperty("--editor-font-size", `${clamped}px`);
+  document.documentElement.style.setProperty("--editor-line-height", `${currentLineHeight}px`);
   if (els.btnFontReset) els.btnFontReset.textContent = `${clamped}px`;
   localStorage.setItem("editor-font-size", String(clamped));
+  renderVirtualEditor(true);
 }
 
 const savedFontSize = Number(localStorage.getItem("editor-font-size"));
@@ -1188,6 +1351,114 @@ if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", updateMobileFabPosition);
   window.visualViewport.addEventListener("scroll", updateMobileFabPosition);
 }
+
+// In-file find & line jump
+let findMatches = [];
+let findIndex = -1;
+
+function computeFindMatches(query) {
+  findMatches = [];
+  findIndex = -1;
+  if (!query) return;
+  const haystack = els.editor.value.toLowerCase();
+  const needle = query.toLowerCase();
+  let pos = 0;
+  while (pos <= haystack.length) {
+    const idx = haystack.indexOf(needle, pos);
+    if (idx === -1) break;
+    findMatches.push(idx);
+    pos = idx + Math.max(1, needle.length);
+  }
+}
+
+function selectFindMatch(idx, queryLen) {
+  if (!findMatches.length) {
+    els.findCount.textContent = "0 / 0";
+    return;
+  }
+  findIndex = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
+  const start = findMatches[findIndex];
+  const lineNo = els.editor.value.slice(0, start).split("\n").length;
+  const lh = currentLineHeight || 20;
+  els.editor.scrollTop = Math.max(0, (lineNo - 1) * lh - (els.editor.clientHeight || 400) / 3);
+  els.editor.focus();
+  els.editor.setSelectionRange(start, start + queryLen);
+  renderVirtualEditor(true);
+  updateCursorPos();
+  els.findCount.textContent = `${findIndex + 1} / ${findMatches.length}`;
+}
+
+function runInFileFind(jump = true, step = 1) {
+  const q = els.findInput ? els.findInput.value : "";
+  computeFindMatches(q);
+  if (!q) {
+    els.findCount.textContent = "0 / 0";
+    return;
+  }
+  if (!findMatches.length) {
+    els.findCount.textContent = "0 / 0";
+    return;
+  }
+  if (jump) {
+    const nextIdx = findIndex === -1 ? (step >= 0 ? 0 : findMatches.length - 1) : findIndex + step;
+    selectFindMatch(nextIdx, q.length);
+  } else {
+    els.findCount.textContent = `${findMatches.length} 处`;
+  }
+}
+
+function openFindBar() {
+  if (!state.currentPath) return;
+  if (state.mode !== "code") switchMode("code");
+  els.findBar.classList.remove("hidden");
+  els.findInput.focus();
+  els.findInput.select();
+}
+
+document.getElementById("btn-find").addEventListener("click", () => {
+  if (els.findBar.classList.contains("hidden")) openFindBar();
+  else els.findBar.classList.add("hidden");
+});
+document.getElementById("btn-find-close").addEventListener("click", () => {
+  els.findBar.classList.add("hidden");
+  els.editor.focus();
+});
+document.getElementById("btn-find-next").addEventListener("click", () => runInFileFind(true, 1));
+document.getElementById("btn-find-prev").addEventListener("click", () => runInFileFind(true, -1));
+els.findInput.addEventListener("input", () => runInFileFind(true, 1));
+els.findInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    runInFileFind(true, e.shiftKey ? -1 : 1);
+  } else if (e.key === "Escape") {
+    els.findBar.classList.add("hidden");
+    els.editor.focus();
+  }
+});
+document.getElementById("btn-jump-top").addEventListener("click", () => {
+  if (!state.currentPath) return;
+  jumpToLine(1);
+});
+document.getElementById("btn-jump-bottom").addEventListener("click", () => {
+  if (!state.currentPath) return;
+  jumpToLine(state.editorLines.length);
+});
+els.statusCursor.addEventListener("click", () => {
+  if (!state.currentPath) return;
+  const total = state.editorLines.length || 1;
+  const raw = prompt(`跳转到行号（1 - ${total}）：`);
+  if (!raw) return;
+  const lineNum = Number(raw.trim());
+  if (!Number.isFinite(lineNum) || lineNum < 1) return;
+  if (state.mode !== "code") switchMode("code");
+  jumpToLine(lineNum);
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && state.currentPath && state.mode === "code") {
+    e.preventDefault();
+    openFindBar();
+  }
+});
 
 // Init
 refreshHosts().then(async () => {

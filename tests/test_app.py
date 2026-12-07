@@ -1,8 +1,12 @@
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import app
+import remote_hosts
 
 
 class WebEditorTests(unittest.TestCase):
@@ -53,6 +57,88 @@ class WebEditorTests(unittest.TestCase):
             self.assertEqual(len(hits), 1)
             self.assertEqual(hits[0]["path"], "b.list")
             self.assertEqual(hits[0]["line"], 1)
+
+    def test_single_file_host_config_and_rw(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp).resolve()
+            with self.assertRaises(ValueError):
+                remote_hosts.upsert_host(
+                    data_dir,
+                    {
+                        "name": "BadFile",
+                        "host": "127.0.0.1",
+                        "username": "root",
+                        "target_type": "file",
+                        "root_dir": "/",
+                    },
+                )
+
+            saved = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "ClashCfg",
+                    "host": "192.168.1.1",
+                    "username": "root",
+                    "password": "secret",
+                    "target_type": "file",
+                    "root_dir": "/etc/openclash/config.yaml",
+                    "ignore_paths": "ignored_dir",
+                },
+            )
+            self.assertEqual(saved["target_type"], "file")
+            self.assertEqual(saved["ignore_paths"], [])
+            listed = remote_hosts.list_hosts(data_dir)
+            self.assertEqual(listed[0]["target_type"], "file")
+
+            class FakeSFTP:
+                def __init__(self, mode, data=b"port: 7890\n"):
+                    self.mode = mode
+                    self.data = data
+
+                def stat(self, _path):
+                    return SimpleNamespace(st_mode=self.mode, st_size=len(self.data), st_mtime=100)
+
+                def open(self, _path, mode="rb"):
+                    sftp = self
+
+                    class _File:
+                        def __enter__(self_f):
+                            return self_f
+
+                        def __exit__(self_f, *args):
+                            return False
+
+                        def read(self_f):
+                            return sftp.data
+
+                        def write(self_f, raw):
+                            sftp.data = raw
+
+                    return _File()
+
+            @contextmanager
+            def fake_session_file(_cfg):
+                yield FakeSFTP(0o100644)
+
+            @contextmanager
+            def fake_session_dir(_cfg):
+                yield FakeSFTP(0o040755)
+
+            cfg = remote_hosts.get_host_by_id(data_dir, saved["id"])
+            with patch("remote_hosts.open_sftp_session", fake_session_file):
+                res = remote_hosts.test_remote_host(cfg)
+                self.assertTrue(res["ok"])
+                content, norm_rel = remote_hosts.read_remote_file(cfg, "")
+                self.assertEqual(norm_rel, "config.yaml")
+                self.assertIn("port: 7890", content)
+
+                old_content, w_rel = remote_hosts.write_remote_file(cfg, "", "port: 7891\n")
+                self.assertEqual(w_rel, "config.yaml")
+                self.assertEqual(old_content, "port: 7890\n")
+
+            with patch("remote_hosts.open_sftp_session", fake_session_dir):
+                with self.assertRaises(ValueError):
+                    remote_hosts.test_remote_host(cfg)
 
 
 if __name__ == "__main__":

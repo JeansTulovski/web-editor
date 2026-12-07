@@ -23,6 +23,11 @@
         <button id="btn-sidebar-close" class="icon-btn mobile-only" title="收起侧边栏">✕</button>
       </div>
 
+      <div id="pinned-files-section" class="pinned-files-section hidden">
+        <div class="sidebar-section-title">快捷文件</div>
+        <div id="pinned-files" class="pinned-files"></div>
+      </div>
+
       <div class="host-bar">
         <select id="host-select" class="host-select" title="切换工作区或远程主机">
           <option value="local">本地工作区</option>
@@ -56,6 +61,7 @@
             <button class="mode-btn" data-mode="rules">规则视图</button>
             <button class="mode-btn" data-mode="preview">MD 预览</button>
           </div>
+          <button id="btn-find" class="btn" title="文件内查找 (Ctrl/Cmd+F)">查找</button>
           <button id="btn-format" class="btn">格式化</button>
           <button id="btn-save" class="btn btn-primary">保存</button>
           <button id="btn-history" class="btn">历史版本</button>
@@ -71,6 +77,16 @@
       </section>
 
       <section id="code-pane" class="editor-pane hidden">
+        <div id="find-bar" class="find-bar hidden">
+          <input id="find-input" class="find-input" type="text" placeholder="在当前文件中查找..." autocomplete="off">
+          <span id="find-count" class="find-count">0 / 0</span>
+          <button id="btn-find-prev" class="icon-btn" type="button" title="上一个 (Shift+Enter)">↑</button>
+          <button id="btn-find-next" class="icon-btn" type="button" title="下一个 (Enter)">↓</button>
+          <span class="find-sep" aria-hidden="true"></span>
+          <button id="btn-jump-top" class="icon-btn" type="button" title="跳至顶部">顶部</button>
+          <button id="btn-jump-bottom" class="icon-btn" type="button" title="跳至底部">底部</button>
+          <button id="btn-find-close" class="icon-btn" type="button" title="关闭查找 (Esc)">✕</button>
+        </div>
         <div class="code-wrapper">
           <div id="line-numbers" class="line-numbers" aria-hidden="true"><span class="ln">1</span></div>
           <div class="code-stage">
@@ -121,7 +137,7 @@
             <button id="btn-font-reset" class="zoom-btn zoom-val" type="button">13px</button>
             <button id="btn-font-inc" class="zoom-btn" type="button">A+</button>
           </div>
-          <span id="status-cursor" class="muted">行 1, 列 1</span>
+          <span id="status-cursor" class="muted cursor-jump-btn" title="点击跳转到指定行号">行 1, 列 1</span>
         </div>
       </footer>
     </main>
@@ -213,7 +229,14 @@
               </select>
             </div>
             <div class="form-row">
-              <span class="field-label">远程根目录</span>
+              <span class="field-label">类型</span>
+              <select id="host-target-type">
+                <option value="dir">目录</option>
+                <option value="file">单个文件</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <span id="host-root-label" class="field-label">远程目录</span>
               <input id="host-root-dir" type="text" value="/etc" placeholder="/etc/openclash" autocomplete="off">
             </div>
           </div>
@@ -231,7 +254,7 @@
               <input id="host-key-cred" type="text" class="secret-input" placeholder="可留空" readonly onfocus="this.removeAttribute('readonly')" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
             </div>
           </div>
-          <div class="form-row">
+          <div id="host-ignore-row" class="form-row">
             <span class="field-label">忽略目录/路径（逗号分隔，仅隐藏显示不删除远程文件）</span>
             <input id="host-ignore-paths" type="text" placeholder="例如：logs, cache, sub/tmp" autocomplete="off">
           </div>
