@@ -93,6 +93,7 @@ html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystem
 }
 .host-select { flex: 1; min-width: 0; }
 .host-form input:focus, .host-form select:focus { border-color: var(--primary); }
+.secret-input { -webkit-text-security: disc; }
 .search-box input, #git-message, .rules-toolbar input {
   width: 100%;
   padding: 6px 10px;

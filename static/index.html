@@ -172,7 +172,7 @@
       </div>
       <div class="modal-body">
         <div id="hosts-list" class="hosts-list"></div>
-        <form id="host-form" class="host-form">
+        <form id="host-form" class="host-form" autocomplete="off">
           <input id="host-id" type="hidden">
           <div class="form-grid">
             <div class="form-row">
@@ -189,7 +189,7 @@
             </div>
             <div class="form-row">
               <label class="field-label" for="host-user">用户名</label>
-              <input id="host-user" type="text" placeholder="root" required>
+              <input id="host-user" type="text" placeholder="root" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" required>
             </div>
             <div class="form-row">
               <label class="field-label" for="host-auth-type">认证方式</label>
@@ -205,16 +205,16 @@
           </div>
           <div id="host-password-row" class="form-row">
             <label class="field-label" for="host-password">密码（编辑时留空则保留原密码）</label>
-            <input id="host-password" type="password" placeholder="输入 SSH 密码">
+            <input id="host-password" type="text" class="secret-input" placeholder="输入 SSH 密码" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
           </div>
           <div id="host-key-fields" class="form-grid hidden">
             <div class="form-row">
               <label class="field-label" for="host-key-path">私钥路径（容器/宿主机路径）</label>
-              <input id="host-key-path" type="text" placeholder="/root/.ssh/id_ed25519">
+              <input id="host-key-path" type="text" placeholder="/root/.ssh/id_ed25519" autocomplete="off">
             </div>
             <div class="form-row">
               <label class="field-label" for="host-passphrase">私钥口令（可选，留空保留）</label>
-              <input id="host-passphrase" type="password" placeholder="无口令可留空">
+              <input id="host-passphrase" type="text" class="secret-input" placeholder="无口令可留空" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
             </div>
           </div>
           <div class="form-row">

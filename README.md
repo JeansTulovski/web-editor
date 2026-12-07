@@ -1,31 +1,46 @@
-# Local Web Editor
+# Web Config & Rule Editor
 
-轻量级本地 / Docker Web 配置与规则编辑器（Python 标准库 + PyYAML + 原生前端，无 Node/构建链依赖）。
+轻量级本地 / Docker Web 配置与规则编辑器（Python + `ruamel.yaml` + `paramiko` + 零外部依赖原生前端）。
 
 ## 功能特性
 
-- **多格式编辑**：支持 `.yaml` / `.yml` / `.json` / `.md` / `.list` / `.rules` / `.txt` / `.conf` 等常见配置文件，带行号、`Tab` 2 空格缩进与 `Cmd/Ctrl + S` 快捷键保存。
-- **语法校验与格式化**：内置 JSON / YAML 语法校验（精确到行列）与一键格式化；支持 Markdown 实时预览。
-- **规则视图（表格模式）**：针对 `.list` / `.rules` / `.txt` 规则文件提供筛选搜索、重复项高亮、一键去重/排序、快速添加与 `#` 注释启用切换。
-- **全局搜索与文件管理**：支持目录树浏览、跨文件关键词搜索跳转、新建/删除文件与目录（带路径穿越防护）。
-- **Git 同步**：自动识别挂载目录的 Git 状态，支持一键 `add` / `commit` / `pull --rebase` / `push`。
+- **SSH / SFTP 多主机管理**：支持配置多台远程主机（密码或私钥认证），一键测试连通性并在左侧切换管理，默认自动连接上次选中的远程主机；主机配置持久化于 `/data/.editor-hosts.json`。
+- **轻量历史快照与回滚**：本地与远程主机每次保存前均自动在 `/data/.history/` 下按时间戳保存快照（恢复前也会自动备份当前内容），支持行号高亮预览、一键恢复与单条/全部删除。
+- **双层语法高亮与行内纠错**：纯前端零依赖高亮支持 YAML、JSON、代理规则（`DOMAIN-SUFFIX`、`DOMAIN`、`DST-PORT`、`IP-CIDR` 等）、Markdown、Shell、Python，适配深浅色主题；语法错误行标红底提示、规则重复行标黄底并标注重复行号。
+- **语法校验与保留注释格式化**：支持 JSON、YAML（`ruamel.yaml` round-trip 模式保留 `#` 注释与字段顺序）、`.list` / `.rules` / `.txt` 规则去重，以及 `.sh`、`.py`、`.toml`、`.ini` 语法校验。
+- **群晖与自定义目录过滤**：默认忽略 `@eaDir`、`#recycle` 等系统目录；每台远程主机支持配置忽略目录，也可在目录树中一键「隐藏」（仅过滤显示，不删除远程文件）。
+- **版本更新检查**：右上角提供独立「版本更新」按钮，对比当前版本与 GitHub `origin/main` 最新 commit，支持查看最近提交记录并复制更新命令。
+
+## 环境变量
+
+可在 `.env` 中配置（参考 `.env.example`）：
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DATA_PATH` | `./workspace` | 宿主机挂载到容器 `/data` 的目录 |
+| `ENABLE_LOCAL_WORKSPACE` | `false` | 是否开启本地工作区编辑；关闭时 `/data` 仅用于保存主机配置与 `.history` 快照 |
+| `HISTORY_MAX_VERSIONS` | `20` | 每个文件最多保留的历史快照份数 |
+| `EDITOR_PASSWORD` | 空 | 可选 Basic Auth 访问密码，留空则不启用鉴权 |
+| `GITHUB_REPO` | `JeansTulovski/web-editor` | 版本更新检查的 GitHub 仓库 |
+| `GITHUB_TOKEN` | 空 | 可选只读 Token（仓库为私有且需要检查更新时填写） |
 
 ## 快速运行
 
 ### 1. Docker 部署（推荐用于群晖 NAS / PVE）
 
-修改 `docker-compose.yml` 中的 `volumes` 挂载目录，然后启动：
-
 ```bash
+cp .env.example .env
+# 按需编辑 .env 中的 DATA_PATH、EDITOR_PASSWORD 等配置
 docker compose up -d --build
 ```
 
 访问 `http://<宿主机IP>:18090`。
 
-### 2. Mac / 本地直接运行
+### 2. 本地直接运行
 
 ```bash
 cd web-editor
+pip install -r requirements.txt
 DATA_DIR=/你的配置目录 PORT=18090 python3 app.py
 ```
 
