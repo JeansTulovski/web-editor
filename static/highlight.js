@@ -266,6 +266,23 @@
     return chunks.join("\n");
   }
 
+  const LINE_HL_CACHE = new Map();
+  const LINE_HL_CACHE_MAX = 15000;
+
+  function highlightLineCached(lang, raw) {
+    if (raw.length === 0) return "\u200b";
+    if (raw.length > 5000) return escapeHtml(raw);
+    const key = `${lang}\0${raw}`;
+    const cached = LINE_HL_CACHE.get(key);
+    if (cached !== undefined) return cached;
+    if (LINE_HL_CACHE.size >= LINE_HL_CACHE_MAX) {
+      LINE_HL_CACHE.clear();
+    }
+    const html = highlightByLanguage(lang, raw);
+    LINE_HL_CACHE.set(key, html);
+    return html;
+  }
+
   function renderHighlightedRange(lines, startIdx, endIdx, filePath, diagnostics) {
     const lang = detectLanguage(filePath);
     const diagMap = diagnostics instanceof Map ? diagnostics : new Map();
@@ -281,12 +298,7 @@
       if (diag) {
         lineCls += diag.level === "err" ? " hl-line-err" : " hl-line-warn";
       }
-      const body =
-        raw.length === 0
-          ? "\u200b"
-          : raw.length > 5000
-          ? escapeHtml(raw)
-          : highlightByLanguage(lang, raw);
+      const body = highlightLineCached(lang, raw);
       const note = diag
         ? `<span class="hl-note ${diag.level === "err" ? "hl-note-err" : "hl-note-warn"}">  ← ${escapeHtml(diag.message)}</span>`
         : "";

@@ -240,9 +240,11 @@ body.light .btn-system.has-update { color: #b45309; }
   border-right: 1px solid var(--border);
   overflow: hidden;
   user-select: none;
+  contain: layout style paint;
 }
 .ln-inner, .hl-inner {
   box-sizing: border-box;
+  will-change: transform;
 }
 .hl-inner {
   min-width: 100%;
@@ -267,6 +269,8 @@ body.light .btn-system.has-update { color: #b45309; }
 .code-highlight {
   pointer-events: none;
   color: var(--text);
+  overflow: hidden;
+  contain: layout style paint;
   z-index: 1;
 }
 .code-editor {

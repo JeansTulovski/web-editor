@@ -142,23 +142,55 @@ function syncEditorLines() {
 }
 
 let virtualRaf = 0;
+let lnInnerEl = null;
+let hlInnerEl = null;
+
+function ensureVirtualLayers() {
+  if (!lnInnerEl || !els.lineNumbers.contains(lnInnerEl)) {
+    els.lineNumbers.innerHTML = '<div class="ln-inner"></div>';
+    lnInnerEl = els.lineNumbers.firstElementChild;
+  }
+  if (!hlInnerEl || !els.codeHighlight.contains(hlInnerEl)) {
+    els.codeHighlight.innerHTML = '<div class="hl-inner"></div>';
+    hlInnerEl = els.codeHighlight.firstElementChild;
+  }
+}
+
+function updateVirtualTransform() {
+  ensureVirtualLayers();
+  const scrollTop = els.editor.scrollTop || 0;
+  const scrollLeft = els.editor.scrollLeft || 0;
+  const lh = currentLineHeight || 20;
+  const start = Math.max(0, state.virtualRange.start);
+  const offsetY = start * lh - scrollTop;
+  lnInnerEl.style.transform = `translate3d(0, ${offsetY}px, 0)`;
+  hlInnerEl.style.transform = `translate3d(${-scrollLeft}px, ${offsetY}px, 0)`;
+}
+
 function renderVirtualEditor(force = false) {
+  ensureVirtualLayers();
   const lines = state.editorLines;
   const total = lines.length || 1;
   const lh = currentLineHeight || 20;
   const scrollTop = els.editor.scrollTop || 0;
   const viewH = els.editor.clientHeight || 600;
-  const buffer = 40;
-  const start = Math.max(0, Math.floor(scrollTop / lh) - buffer);
-  const end = Math.min(total, Math.ceil((scrollTop + viewH) / lh) + buffer);
+  const visStart = Math.max(0, Math.floor(scrollTop / lh));
+  const visEnd = Math.min(total, Math.ceil((scrollTop + viewH) / lh));
+  const buffer = 60;
+  const margin = 20;
 
-  if (!force && state.virtualRange.start === start && state.virtualRange.end === end) {
-    return;
+  if (!force && state.virtualRange.start >= 0) {
+    const topOk = state.virtualRange.start === 0 || visStart >= state.virtualRange.start + margin;
+    const bottomOk = state.virtualRange.end >= total || visEnd <= state.virtualRange.end - margin;
+    if (topOk && bottomOk) {
+      updateVirtualTransform();
+      return;
+    }
   }
-  state.virtualRange = { start, end };
 
-  const topPad = start * lh;
-  const bottomPad = Math.max(0, (total - end) * lh);
+  const start = Math.max(0, visStart - buffer);
+  const end = Math.min(total, visEnd + buffer);
+  state.virtualRange = { start, end };
 
   const lnParts = new Array(end - start);
   for (let i = start; i < end; i += 1) {
@@ -167,15 +199,12 @@ function renderVirtualEditor(force = false) {
     const cls = diag ? (diag.level === "err" ? "ln ln-err" : "ln ln-warn") : "ln";
     lnParts[i - start] = `<span class="${cls}">${lineNo}</span>`;
   }
-  els.lineNumbers.innerHTML = `<div class="ln-inner" style="padding-top:${topPad}px;padding-bottom:${bottomPad}px;">${lnParts.join("")}</div>`;
+  lnInnerEl.innerHTML = lnParts.join("");
 
   if (typeof window.renderHighlightedRange === "function") {
-    const hlHtml = window.renderHighlightedRange(lines, start, end, state.currentPath, state.diagnostics);
-    els.codeHighlight.innerHTML = `<div class="hl-inner" style="padding-top:${topPad}px;padding-bottom:${bottomPad}px;">${hlHtml}</div>`;
+    hlInnerEl.innerHTML = window.renderHighlightedRange(lines, start, end, state.currentPath, state.diagnostics);
   }
-  els.lineNumbers.scrollTop = scrollTop;
-  els.codeHighlight.scrollTop = scrollTop;
-  els.codeHighlight.scrollLeft = els.editor.scrollLeft;
+  updateVirtualTransform();
 }
 
 function syncAndRenderEditor() {
@@ -814,16 +843,14 @@ els.editor.addEventListener("click", updateCursorPos);
 els.editor.addEventListener("keyup", updateCursorPos);
 let scrollVirtualRaf = 0;
 els.editor.addEventListener("scroll", () => {
-  els.lineNumbers.scrollTop = els.editor.scrollTop;
-  els.codeHighlight.scrollTop = els.editor.scrollTop;
-  els.codeHighlight.scrollLeft = els.editor.scrollLeft;
+  updateVirtualTransform();
   if (!scrollVirtualRaf) {
     scrollVirtualRaf = requestAnimationFrame(() => {
       scrollVirtualRaf = 0;
       renderVirtualEditor(false);
     });
   }
-});
+}, { passive: true });
 els.editor.addEventListener("keydown", (e) => {
   if (e.key === "Tab") {
     e.preventDefault();
@@ -1526,22 +1553,28 @@ function getTouchDist(touches) {
   const dy = touches[0].clientY - touches[1].clientY;
   return Math.hypot(dx, dy);
 }
-els.codePane.addEventListener("touchstart", (e) => {
-  if (e.touches.length === 2) {
-    pinchStartDist = getTouchDist(e.touches);
-    pinchStartSize = currentFontSize;
-  }
-}, { passive: true });
-els.codePane.addEventListener("touchmove", (e) => {
+function onPinchTouchMove(e) {
   if (e.touches.length === 2 && pinchStartDist > 0) {
     e.preventDefault();
     const scale = getTouchDist(e.touches) / pinchStartDist;
     applyEditorFontSize(pinchStartSize * scale);
   }
-}, { passive: false });
-els.codePane.addEventListener("touchend", () => {
-  pinchStartDist = 0;
-});
+}
+function stopPinchTracking(e) {
+  if (!e.touches || e.touches.length < 2) {
+    pinchStartDist = 0;
+    els.codePane.removeEventListener("touchmove", onPinchTouchMove);
+  }
+}
+els.codePane.addEventListener("touchstart", (e) => {
+  if (e.touches.length === 2) {
+    pinchStartDist = getTouchDist(e.touches);
+    pinchStartSize = currentFontSize;
+    els.codePane.addEventListener("touchmove", onPinchTouchMove, { passive: false });
+  }
+}, { passive: true });
+els.codePane.addEventListener("touchend", stopPinchTracking, { passive: true });
+els.codePane.addEventListener("touchcancel", stopPinchTracking, { passive: true });
 
 document.getElementById("btn-mobile-save").addEventListener("click", saveCurrentFile);
 document.getElementById("btn-mobile-revert").addEventListener("click", async () => {
