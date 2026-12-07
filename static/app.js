@@ -72,6 +72,7 @@ const els = {
   sidebar: document.querySelector(".sidebar"),
   sidebarBackdrop: document.getElementById("sidebar-backdrop"),
   btnFontReset: document.getElementById("btn-font-reset"),
+  mobileFabGroup: document.getElementById("mobile-fab-group"),
 };
 
 async function api(url, options = {}) {
@@ -94,7 +95,9 @@ function isDirty() {
 }
 
 function updateDirtyBadge() {
-  els.dirtyBadge.classList.toggle("hidden", !isDirty());
+  const dirty = isDirty();
+  els.dirtyBadge.classList.toggle("hidden", !dirty);
+  if (els.mobileFabGroup) els.mobileFabGroup.classList.toggle("hidden", !dirty);
 }
 
 function updateLineNumbers() {
@@ -1155,6 +1158,20 @@ els.codePane.addEventListener("touchmove", (e) => {
 }, { passive: false });
 els.codePane.addEventListener("touchend", () => {
   pinchStartDist = 0;
+});
+
+document.getElementById("btn-mobile-save").addEventListener("click", saveCurrentFile);
+document.getElementById("btn-mobile-revert").addEventListener("click", async () => {
+  if (!isDirty()) return;
+  if (!confirm("确定放弃当前未保存修改，还原到上次保存的内容吗？")) return;
+  els.editor.value = state.savedContent;
+  updateLineNumbers();
+  updateHighlight();
+  updateDirtyBadge();
+  await validateCurrent();
+  if (state.mode === "rules") await renderRulesTable();
+  if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
+  setStatus("已还原未保存修改", "ok");
 });
 
 // Init
