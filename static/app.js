@@ -1,3 +1,5 @@
+const PINNED_HOST_VALUE = "__pinned__";
+
 const state = {
   tree: [],
   localWorkspaceEnabled: false,
@@ -15,9 +17,8 @@ const state = {
 };
 
 const els = {
-  pinnedFilesSection: document.getElementById("pinned-files-section"),
-  pinnedFiles: document.getElementById("pinned-files"),
   fileTree: document.getElementById("file-tree"),
+  searchBox: document.querySelector(".search-box"),
   searchInput: document.getElementById("global-search"),
   searchResults: document.getElementById("search-results"),
   workspaceRoot: document.getElementById("workspace-root"),
@@ -195,11 +196,31 @@ function updateCursorPos() {
   els.statusCursor.textContent = `行 ${before.length}, 列 ${before[before.length - 1].length + 1}`;
 }
 
+function joinPosixPath(rootDir, relPath) {
+  const base = (rootDir || "/").replace(/\/+$/, "") || "/";
+  const rel = (relPath || "").replace(/^\/+/, "");
+  return base === "/" ? `/${rel}` : `${base}/${rel}`;
+}
+
+function findPinnedHost(dirHost, relPath) {
+  if (!dirHost) return null;
+  const targetPath = joinPosixPath(dirHost.root_dir, relPath);
+  return state.hosts.find(
+    (h) =>
+      h.target_type === "file" &&
+      h.host === dirHost.host &&
+      Number(h.port || 22) === Number(dirHost.port || 22) &&
+      h.username === dirHost.username &&
+      h.root_dir === targetPath
+  ) || null;
+}
+
 function renderTreeNodes(nodes, depth = 0) {
   const frag = document.createDocumentFragment();
+  const currentDirHost = state.hosts.find((h) => h.id === state.currentHost && h.target_type !== "file") || null;
   for (const node of nodes) {
     const row = document.createElement("div");
-    row.className = "tree-item" + (node.path === state.currentPath ? " active" : "");
+    row.className = "tree-item" + (node.path === state.currentPath && state.activeFileHost === state.currentHost ? " active" : "");
     row.style.paddingLeft = `${8 + depth * 14}px`;
 
     const label = document.createElement("span");
@@ -231,6 +252,32 @@ function renderTreeNodes(nodes, depth = 0) {
         }
       });
       ops.appendChild(hideBtn);
+    } else if (node.type === "file" && state.currentHost !== "local" && currentDirHost) {
+      const pinned = findPinnedHost(currentDirHost, node.path);
+      const pinBtn = document.createElement("button");
+      pinBtn.className = "tree-pin" + (pinned ? " pinned" : "");
+      pinBtn.textContent = pinned ? "已快捷" : "+ 快捷";
+      pinBtn.title = pinned ? "从快捷文件移除（不删除远程文件）" : "添加到快捷文件";
+      pinBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          if (pinned) {
+            await api(`/api/hosts?id=${encodeURIComponent(pinned.id)}`, { method: "DELETE" });
+            setStatus(`已取消快捷 ${node.name}`, "ok");
+          } else {
+            await api("/api/hosts/pin-file", {
+              method: "POST",
+              body: JSON.stringify({ host: state.currentHost, path: node.path }),
+            });
+            setStatus(`已添加到快捷文件：${node.name}`, "ok");
+          }
+          await refreshHosts();
+          renderTree();
+        } catch (err) {
+          setStatus(err.message, "err");
+        }
+      });
+      ops.appendChild(pinBtn);
     }
 
     row.appendChild(ops);
@@ -253,40 +300,66 @@ function renderTreeNodes(nodes, depth = 0) {
   return frag;
 }
 
-function renderPinnedFiles() {
-  if (!els.pinnedFiles || !els.pinnedFilesSection) return;
-  const fileHosts = state.hosts.filter((h) => h.target_type === "file");
-  els.pinnedFilesSection.classList.toggle("hidden", fileHosts.length === 0);
-  els.pinnedFiles.innerHTML = "";
+function renderPinnedTree(fileHosts) {
+  const frag = document.createDocumentFragment();
   for (const h of fileHosts) {
     const fileName = h.root_dir.split("/").filter(Boolean).pop() || h.root_dir;
-    const item = document.createElement("div");
+    const row = document.createElement("div");
     const isActive = state.activeFileHost === h.id && state.currentPath === fileName;
-    item.className = "pinned-file-item" + (isActive ? " active" : "");
-    item.title = `${h.username}@${h.host}:${h.root_dir}`;
+    row.className = "tree-item" + (isActive ? " active" : "");
+    row.style.paddingLeft = "8px";
+    row.title = `${h.username}@${h.host}:${h.root_dir}`;
 
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "pinned-file-name";
-    nameSpan.textContent = `📄 ${h.name}`;
+    const label = document.createElement("span");
+    label.className = "tree-label";
+    label.textContent = `📄 ${h.name}`;
+    row.appendChild(label);
 
-    const hostSpan = document.createElement("span");
-    hostSpan.className = "pinned-file-host";
-    hostSpan.textContent = fileName;
+    const ops = document.createElement("span");
+    ops.className = "tree-ops";
 
-    item.appendChild(nameSpan);
-    item.appendChild(hostSpan);
-    item.addEventListener("click", () => openFile(fileName, null, h.id));
-    els.pinnedFiles.appendChild(item);
+    const sub = document.createElement("span");
+    sub.className = "tree-sub";
+    sub.textContent = h.host;
+    ops.appendChild(sub);
+
+    const unpinBtn = document.createElement("button");
+    unpinBtn.className = "tree-unpin";
+    unpinBtn.textContent = "✕";
+    unpinBtn.title = "移除快捷文件（不删除远程文件）";
+    unpinBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      try {
+        await api(`/api/hosts?id=${encodeURIComponent(h.id)}`, { method: "DELETE" });
+        await refreshHosts();
+        await refreshFiles();
+        setStatus(`已移除快捷文件 ${h.name}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    });
+    ops.appendChild(unpinBtn);
+    row.appendChild(ops);
+
+    row.addEventListener("click", () => openFile(fileName, null, h.id));
+    frag.appendChild(row);
   }
+  return frag;
 }
 
 function renderTree() {
   els.fileTree.innerHTML = "";
-  const hasPinned = state.hosts.some((h) => h.target_type === "file");
+  if (state.currentHost === PINNED_HOST_VALUE) {
+    const fileHosts = state.hosts.filter((h) => h.target_type === "file");
+    if (!fileHosts.length) {
+      els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">暂无快捷文件，可在目录中点击「+ 快捷」添加</div>';
+      return;
+    }
+    els.fileTree.appendChild(renderPinnedTree(fileHosts));
+    return;
+  }
   if (!state.currentHost) {
-    els.fileTree.innerHTML = hasPinned
-      ? '<div class="muted" style="padding:12px;">暂无目录工作区，可在「主机」中添加目录</div>'
-      : '<div class="muted" style="padding:12px;">尚未配置远程主机，请点击上方「主机」按钮添加</div>';
+    els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">尚未配置远程主机，请点击上方「主机」按钮添加</div>';
     return;
   }
   if (!state.tree.length) {
@@ -297,6 +370,16 @@ function renderTree() {
 }
 
 async function refreshFiles() {
+  if (state.currentHost === PINNED_HOST_VALUE) {
+    state.tree = [];
+    if (els.searchBox) els.searchBox.classList.add("hidden");
+    if (els.searchResults) els.searchResults.classList.add("hidden");
+    els.workspaceRoot.textContent = "快捷文件";
+    els.workspaceRoot.title = "单文件快捷入口";
+    renderTree();
+    return;
+  }
+  if (els.searchBox) els.searchBox.classList.remove("hidden");
   if (!state.currentHost) {
     state.tree = [];
     els.workspaceRoot.textContent = "未连接主机";
@@ -318,8 +401,15 @@ async function refreshHosts() {
     state.localWorkspaceEnabled = Boolean(data.local_workspace_enabled);
     els.btnGit.classList.toggle("hidden", !state.localWorkspaceEnabled);
 
+    const fileHosts = state.hosts.filter((h) => h.target_type === "file");
     const dirHosts = state.hosts.filter((h) => h.target_type !== "file");
     els.hostSelect.innerHTML = "";
+    if (fileHosts.length > 0) {
+      const pinnedOpt = document.createElement("option");
+      pinnedOpt.value = PINNED_HOST_VALUE;
+      pinnedOpt.textContent = `⭐ 快捷文件 (${fileHosts.length})`;
+      els.hostSelect.appendChild(pinnedOpt);
+    }
     if (state.localWorkspaceEnabled) {
       const localOpt = document.createElement("option");
       localOpt.value = "local";
@@ -332,16 +422,16 @@ async function refreshHosts() {
       opt.textContent = `🌐 ${h.name} (${h.host})`;
       els.hostSelect.appendChild(opt);
     }
-    const hasDirSource = state.localWorkspaceEnabled || dirHosts.length > 0;
-    els.hostSelect.classList.toggle("hidden", !hasDirSource);
-    if (!hasDirSource) {
+    els.hostSelect.classList.remove("hidden");
+    if (!fileHosts.length && !state.localWorkspaceEnabled && !dirHosts.length) {
       const emptyOpt = document.createElement("option");
       emptyOpt.value = "";
-      emptyOpt.textContent = "暂无目录主机";
+      emptyOpt.textContent = "请先添加远程主机";
       els.hostSelect.appendChild(emptyOpt);
     }
 
     const isValidChoice = (id) =>
+      (id === PINNED_HOST_VALUE && fileHosts.length > 0) ||
       (id === "local" && state.localWorkspaceEnabled) ||
       (id && dirHosts.some((h) => h.id === id));
 
@@ -351,6 +441,9 @@ async function refreshHosts() {
     } else if (isValidChoice(lastSaved)) {
       state.currentHost = lastSaved;
       els.hostSelect.value = lastSaved;
+    } else if (fileHosts.length) {
+      state.currentHost = PINNED_HOST_VALUE;
+      els.hostSelect.value = PINNED_HOST_VALUE;
     } else if (dirHosts.length) {
       state.currentHost = dirHosts[0].id;
       els.hostSelect.value = state.currentHost;
@@ -364,7 +457,6 @@ async function refreshHosts() {
     if (state.currentHost) {
       localStorage.setItem("editor-last-host", state.currentHost);
     }
-    renderPinnedFiles();
   } catch (err) {
     setStatus(err.message, "err");
   }
@@ -442,7 +534,6 @@ async function openFile(path, targetLine = null, hostOverride = null) {
     els.editor.value = data.content;
     updateLineNumbers();
     updateDirtyBadge();
-    renderPinnedFiles();
     renderTree();
     applyValidation(data.validation);
     switchMode(state.mode);

@@ -974,6 +974,13 @@ class EditorHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True, "host": updated})
                 return
 
+            if parsed.path == "/api/hosts/pin-file":
+                host_id = str(body.get("host") or body.get("host_id") or "").strip()
+                rel = str(body.get("path", "")).strip()
+                item, created = remote_hosts.pin_remote_file(root, host_id, rel)
+                self._send_json(HTTPStatus.OK, {"ok": True, "host": item, "created": created})
+                return
+
             if parsed.path == "/api/file":
                 rel = str(body.get("path", "")).strip()
                 host_id = str(body.get("host", "local")).strip() or "local"

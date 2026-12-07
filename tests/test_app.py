@@ -140,6 +140,35 @@ class WebEditorTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     remote_hosts.test_remote_host(cfg)
 
+    def test_pin_remote_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp).resolve()
+            dir_host = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "Router",
+                    "host": "192.168.1.1",
+                    "port": 2222,
+                    "username": "admin",
+                    "password": "pw",
+                    "target_type": "dir",
+                    "root_dir": "/etc/openclash",
+                },
+            )
+            pinned, created = remote_hosts.pin_remote_file(data_dir, dir_host["id"], "sub/config.yaml")
+            self.assertTrue(created)
+            self.assertEqual(pinned["target_type"], "file")
+            self.assertEqual(pinned["root_dir"], "/etc/openclash/sub/config.yaml")
+            self.assertEqual(pinned["name"], "config.yaml")
+            self.assertEqual(pinned["port"], 2222)
+
+            pinned_again, created_again = remote_hosts.pin_remote_file(data_dir, dir_host["id"], "sub/config.yaml")
+            self.assertFalse(created_again)
+            self.assertEqual(pinned_again["id"], pinned["id"])
+
+            with self.assertRaises(ValueError):
+                remote_hosts.pin_remote_file(data_dir, dir_host["id"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

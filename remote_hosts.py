@@ -231,6 +231,44 @@ def add_host_ignore_path(data_dir: Path, host_id: str, rel_path: str) -> dict[st
     raise ValueError("指定的远程主机不存在")
 
 
+def pin_remote_file(data_dir: Path, source_host_id: str, rel_path: str) -> tuple[dict[str, Any], bool]:
+    source = get_host_by_id(data_dir, source_host_id)
+    if source.get("target_type") == "file":
+        return sanitize_host(source), False
+    full_path, norm_rel = resolve_remote_path(source.get("root_dir", "/"), rel_path)
+    if not norm_rel:
+        raise ValueError("文件路径不能为空")
+
+    hosts = load_hosts_raw(data_dir)
+    for h in hosts:
+        if (
+            h.get("target_type") == "file"
+            and h.get("host") == source.get("host")
+            and int(h.get("port", 22) or 22) == int(source.get("port", 22) or 22)
+            and h.get("username") == source.get("username")
+            and posixpath.normpath(h.get("root_dir", "/")) == full_path
+        ):
+            return sanitize_host(h), False
+
+    record = {
+        "id": f"host_{uuid.uuid4().hex[:8]}",
+        "name": posixpath.basename(full_path),
+        "host": source.get("host", ""),
+        "port": int(source.get("port", 22) or 22),
+        "username": source.get("username", ""),
+        "auth_type": source.get("auth_type", "password"),
+        "password": source.get("password", ""),
+        "key_path": source.get("key_path", ""),
+        "passphrase": source.get("passphrase", ""),
+        "target_type": "file",
+        "root_dir": full_path,
+        "ignore_paths": [],
+    }
+    hosts.append(record)
+    save_hosts_raw(data_dir, hosts)
+    return sanitize_host(record), True
+
+
 def resolve_test_host_cfg(data_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
     req_id = str(payload.get("id", "")).strip()
     existing = None
