@@ -64,17 +64,20 @@ html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystem
 }
 
 .sidebar-header {
-  padding: 12px;
+  padding: 10px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
-.brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
-.sidebar-actions { display: flex; gap: 4px; }
+.brand { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.brand span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); flex-shrink: 0; }
+.sidebar-actions { display: flex; gap: 4px; flex-shrink: 0; white-space: nowrap; }
+.sidebar-actions .icon-btn { padding: 4px 7px; font-size: 11px; white-space: nowrap; }
 
 .search-box { padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .host-bar { padding: 8px 12px 0; display: flex; gap: 6px; align-items: center; }

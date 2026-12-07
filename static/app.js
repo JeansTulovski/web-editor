@@ -1,6 +1,7 @@
 const state = {
   tree: [],
-  currentHost: "local",
+  localWorkspaceEnabled: false,
+  currentHost: "",
   hosts: [],
   currentPath: "",
   savedContent: "",
@@ -31,6 +32,7 @@ const els = {
   rulesTbody: document.getElementById("rules-tbody"),
   mdPreview: document.getElementById("md-preview"),
   gitBadge: document.getElementById("git-badge"),
+  btnGit: document.getElementById("btn-git"),
   gitModal: document.getElementById("git-modal"),
   gitInfo: document.getElementById("git-info"),
   gitMessage: document.getElementById("git-message"),
@@ -168,33 +170,6 @@ function renderTreeNodes(nodes, depth = 0) {
       ops.appendChild(hideBtn);
     }
 
-    const delBtn = document.createElement("button");
-    delBtn.className = "tree-del";
-    delBtn.textContent = "✕";
-    delBtn.title = "删除";
-    delBtn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      if (!confirm(`确定删除 ${node.path} 吗？`)) return;
-      try {
-        await api(`/api/file?path=${encodeURIComponent(node.path)}&host=${encodeURIComponent(state.currentHost)}`, { method: "DELETE" });
-        if (state.currentPath === node.path) {
-          state.currentPath = "";
-          state.savedContent = "";
-          state.diagnostics = new Map();
-          els.editor.value = "";
-          updateLineNumbers();
-          updateHighlight();
-          els.currentPath.textContent = "未选择文件";
-          showPane("empty");
-        }
-        await refreshFiles();
-        await refreshGitStatus();
-        setStatus(`已删除 ${node.path}`, "ok");
-      } catch (err) {
-        setStatus(err.message, "err");
-      }
-    });
-    ops.appendChild(delBtn);
     row.appendChild(ops);
 
     row.addEventListener("click", () => {
@@ -217,6 +192,10 @@ function renderTreeNodes(nodes, depth = 0) {
 
 function renderTree() {
   els.fileTree.innerHTML = "";
+  if (!state.currentHost) {
+    els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">尚未配置远程主机，请点击上方「主机」按钮添加</div>';
+    return;
+  }
   if (!state.tree.length) {
     els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">目录为空，点击右上角「+ 文件」开始</div>';
     return;
@@ -225,6 +204,13 @@ function renderTree() {
 }
 
 async function refreshFiles() {
+  if (!state.currentHost) {
+    state.tree = [];
+    els.workspaceRoot.textContent = "未连接主机";
+    els.workspaceRoot.title = "";
+    renderTree();
+    return;
+  }
   const data = await api(`/api/files?host=${encodeURIComponent(state.currentHost)}`);
   state.tree = data.tree || [];
   els.workspaceRoot.textContent = data.root;
@@ -236,19 +222,51 @@ async function refreshHosts() {
   try {
     const data = await api("/api/hosts");
     state.hosts = data.hosts || [];
-    const prev = state.currentHost;
-    els.hostSelect.innerHTML = '<option value="local">本地工作区</option>';
+    state.localWorkspaceEnabled = Boolean(data.local_workspace_enabled);
+    els.btnGit.classList.toggle("hidden", !state.localWorkspaceEnabled);
+
+    els.hostSelect.innerHTML = "";
+    if (state.localWorkspaceEnabled) {
+      const localOpt = document.createElement("option");
+      localOpt.value = "local";
+      localOpt.textContent = "本地工作区";
+      els.hostSelect.appendChild(localOpt);
+    }
     for (const h of state.hosts) {
       const opt = document.createElement("option");
       opt.value = h.id;
       opt.textContent = `🌐 ${h.name} (${h.host})`;
       els.hostSelect.appendChild(opt);
     }
-    if (prev !== "local" && state.hosts.some((h) => h.id === prev)) {
-      els.hostSelect.value = prev;
-    } else {
+    if (!state.localWorkspaceEnabled && !state.hosts.length) {
+      const emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "请先添加远程主机";
+      els.hostSelect.appendChild(emptyOpt);
+    }
+
+    const isValidChoice = (id) =>
+      (id === "local" && state.localWorkspaceEnabled) ||
+      (id && state.hosts.some((h) => h.id === id));
+
+    const lastSaved = localStorage.getItem("editor-last-host") || "";
+    if (isValidChoice(state.currentHost)) {
+      els.hostSelect.value = state.currentHost;
+    } else if (isValidChoice(lastSaved)) {
+      state.currentHost = lastSaved;
+      els.hostSelect.value = lastSaved;
+    } else if (state.hosts.length) {
+      state.currentHost = state.hosts[0].id;
+      els.hostSelect.value = state.currentHost;
+    } else if (state.localWorkspaceEnabled) {
       state.currentHost = "local";
       els.hostSelect.value = "local";
+    } else {
+      state.currentHost = "";
+      els.hostSelect.value = "";
+    }
+    if (state.currentHost) {
+      localStorage.setItem("editor-last-host", state.currentHost);
     }
   } catch (err) {
     setStatus(err.message, "err");
@@ -539,6 +557,10 @@ document.getElementById("btn-refresh").addEventListener("click", () => {
 });
 
 document.getElementById("btn-new-file").addEventListener("click", async () => {
+  if (!state.currentHost) {
+    setStatus("请先选择或添加远程主机", "warn");
+    return;
+  }
   const path = prompt("输入新文件相对路径（例如 rules/jeans-direct.list 或 config.yaml）：");
   if (!path) return;
   try {
@@ -551,6 +573,10 @@ document.getElementById("btn-new-file").addEventListener("click", async () => {
 });
 
 document.getElementById("btn-new-dir").addEventListener("click", async () => {
+  if (!state.currentHost) {
+    setStatus("请先选择或添加远程主机", "warn");
+    return;
+  }
   const path = prompt("输入新目录相对路径（例如 rules）：");
   if (!path) return;
   try {
@@ -564,6 +590,10 @@ document.getElementById("btn-new-dir").addEventListener("click", async () => {
 
 els.searchInput.addEventListener("keydown", async (e) => {
   if (e.key !== "Enter") return;
+  if (!state.currentHost) {
+    setStatus("请先选择或添加远程主机", "warn");
+    return;
+  }
   const q = els.searchInput.value.trim();
   if (!q) {
     els.searchResults.classList.add("hidden");
@@ -773,7 +803,7 @@ async function openHistoryModal() {
 
       const btnDelete = document.createElement("button");
       btnDelete.className = "btn btn-danger";
-      btnDelete.textContent = "彻底删除";
+      btnDelete.textContent = "删除";
       btnDelete.addEventListener("click", async () => {
         if (!confirm(`确定彻底删除快照 ${item.label} 吗？删除后无法恢复。`)) return;
         try {
@@ -933,6 +963,7 @@ els.hostSelect.addEventListener("change", async () => {
     return;
   }
   state.currentHost = nextHost;
+  if (nextHost) localStorage.setItem("editor-last-host", nextHost);
   state.currentPath = "";
   state.savedContent = "";
   state.expandedDirs.clear();
@@ -996,5 +1027,9 @@ els.hostForm.addEventListener("submit", async (e) => {
 });
 
 // Init
-refreshHosts().then(() => refreshFiles());
-refreshGitStatus();
+refreshHosts().then(async () => {
+  await refreshFiles();
+  if (state.localWorkspaceEnabled) {
+    await refreshGitStatus();
+  }
+});

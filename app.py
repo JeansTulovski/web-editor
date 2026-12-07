@@ -81,6 +81,16 @@ def get_auth_password() -> str:
     return os.environ.get("EDITOR_PASSWORD", "").strip()
 
 
+def is_local_workspace_enabled() -> bool:
+    raw = os.environ.get("ENABLE_LOCAL_WORKSPACE", "false").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _require_local_workspace_enabled() -> None:
+    if not is_local_workspace_enabled():
+        raise ValueError("已关闭本地工作区，请先选择或添加远程主机")
+
+
 def resolve_safe_path(rel_path: str, data_dir: Path | None = None) -> Path:
     root = (data_dir or get_data_dir()).resolve()
     cleaned = posixpath.normpath("/" + (rel_path or "").replace("\\", "/")).lstrip("/")
@@ -202,6 +212,7 @@ def create_history_snapshot(root: Path, target: Path, new_content: str | None = 
 
 def _normalize_rel_for_host(root: Path, rel_path: str, host_id: str | None = None) -> tuple[str, Path | None]:
     if not host_id or host_id == "local":
+        _require_local_workspace_enabled()
         target = resolve_safe_path(rel_path, root)
         if target == root:
             raise ValueError("文件路径不能为空")
@@ -643,6 +654,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                 {
                     "hosts": remote_hosts.list_hosts(root),
                     "paramiko_enabled": remote_hosts.is_paramiko_available(),
+                    "local_workspace_enabled": is_local_workspace_enabled(),
                 },
             )
             return
@@ -651,6 +663,7 @@ class EditorHandler(BaseHTTPRequestHandler):
             host_id = (params.get("host") or ["local"])[0].strip() or "local"
             try:
                 if host_id == "local":
+                    _require_local_workspace_enabled()
                     self._send_json(
                         HTTPStatus.OK,
                         {
@@ -709,6 +722,7 @@ class EditorHandler(BaseHTTPRequestHandler):
             host_id = (params.get("host") or ["local"])[0].strip() or "local"
             try:
                 if host_id == "local":
+                    _require_local_workspace_enabled()
                     results = search_in_workspace(root, q)
                 else:
                     host_cfg = remote_hosts.get_host_by_id(root, host_id)
@@ -719,6 +733,9 @@ class EditorHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/git/status":
+            if not is_local_workspace_enabled():
+                self._send_json(HTTPStatus.OK, {"is_repo": False, "message": "已关闭本地工作区"})
+                return
             self._send_json(HTTPStatus.OK, get_git_status(root))
             return
 
@@ -861,6 +878,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed.path == "/api/git/sync":
+                _require_local_workspace_enabled()
                 message = str(body.get("message", ""))
                 push = bool(body.get("push", True))
                 pull_first = bool(body.get("pull_first", False))
@@ -907,6 +925,7 @@ class EditorHandler(BaseHTTPRequestHandler):
         host_id = (params.get("host") or ["local"])[0].strip() or "local"
         try:
             if host_id == "local":
+                _require_local_workspace_enabled()
                 target = resolve_safe_path(rel, root)
                 if target == root:
                     raise ValueError("禁止删除根目录")
