@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import ast
 import base64
+import configparser
 import hmac
 import io
 import json
@@ -11,8 +13,12 @@ import mimetypes
 import os
 import posixpath
 import re
+import shutil
 import subprocess
+import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +34,11 @@ try:
     from ruamel.yaml import YAML as RuamelYAML  # type: ignore
 except ImportError:  # pragma: no cover
     RuamelYAML = None
+
+try:
+    import tomllib  # type: ignore
+except ImportError:  # pragma: no cover
+    tomllib = None
 
 import remote_hosts
 
@@ -396,6 +407,68 @@ def validate_content(path_str: str, content: str) -> dict[str, Any]:
             "stats": stats,
         }
 
+    if ext == ".sh":
+        first_line = (content or "").splitlines()[0].strip().lower() if (content or "").strip() else ""
+        shell_bin = "sh" if "sh" in first_line and "bash" not in first_line else "bash"
+        if shutil.which(shell_bin) is None:
+            shell_bin = "sh" if shutil.which("sh") else ""
+        if not shell_bin:
+            return {"valid": True, "format": "shell", "warning": True, "message": "系统未安装 bash/sh，已跳过语法校验"}
+        proc = subprocess.run([shell_bin, "-n"], input=content or "", capture_output=True, text=True, timeout=5)
+        if proc.returncode == 0:
+            return {"valid": True, "format": "shell", "message": f"Shell ({shell_bin}) 语法校验通过"}
+        err_text = (proc.stderr or proc.stdout or "Shell 语法错误").strip()
+        m = re.search(r"line\s+(\d+)", err_text)
+        line_num = int(m.group(1)) if m else None
+        return {
+            "valid": False,
+            "format": "shell",
+            "message": f"Shell 错误{f'（第 {line_num} 行）' if line_num else ''}: {err_text.splitlines()[-1]}",
+            "line": line_num,
+        }
+
+    if ext == ".py":
+        try:
+            ast.parse(content or "", filename=path_str or "<string>")
+            return {"valid": True, "format": "python", "message": "Python 语法校验通过"}
+        except SyntaxError as exc:
+            return {
+                "valid": False,
+                "format": "python",
+                "message": f"Python 语法错误（第 {exc.lineno} 行，第 {exc.offset or 1} 列）: {exc.msg}",
+                "line": exc.lineno,
+                "column": exc.offset or 1,
+            }
+
+    if ext == ".toml":
+        if tomllib is None:
+            return {"valid": True, "format": "toml", "warning": True, "message": "当前 Python 版本不支持 tomllib"}
+        try:
+            tomllib.loads(content or "")
+            return {"valid": True, "format": "toml", "message": "TOML 语法校验通过"}
+        except Exception as exc:
+            err_msg = str(exc)
+            m = re.search(r"line\s+(\d+)", err_msg)
+            line_num = int(m.group(1)) if m else None
+            return {"valid": False, "format": "toml", "message": f"TOML 错误: {err_msg}", "line": line_num}
+
+    if ext == ".ini":
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read_string(content or "")
+            return {"valid": True, "format": "ini", "message": "INI 语法校验通过"}
+        except configparser.Error as exc:
+            line_num = getattr(exc, "lineno", None)
+            if line_num is None:
+                m = re.search(r"line\s+(\d+)", str(exc))
+                line_num = int(m.group(1)) if m else None
+            return {
+                "valid": False,
+                "format": "ini",
+                "message": f"INI 错误{f'（第 {line_num} 行）' if line_num else ''}: {exc}",
+                "line": line_num,
+            }
+
     return {"valid": True, "format": ext.lstrip(".") or "text", "message": "文本格式正常"}
 
 
@@ -603,6 +676,99 @@ def sync_git(root: Path, message: str, push: bool = True, pull_first: bool = Fal
     return {"ok": True, "logs": logs, "status": get_git_status(root)}
 
 
+DEFAULT_GITHUB_REPO = "JeansTulovski/web-editor"
+DEFAULT_GITHUB_BRANCH = "main"
+UPDATE_CACHE_TTL = 600
+_UPDATE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+def get_current_app_commit() -> str:
+    if (BASE_DIR / ".git").exists():
+        try:
+            code, out, _ = run_git(BASE_DIR, ["rev-parse", "HEAD"], timeout=5)
+            if code == 0 and out:
+                return out.strip()
+        except Exception:
+            pass
+    return os.environ.get("APP_COMMIT", "").strip() or "unknown"
+
+
+def check_app_update(force: bool = False) -> dict[str, Any]:
+    now = time.time()
+    if not force and _UPDATE_CACHE["data"] is not None and (now - _UPDATE_CACHE["ts"]) < UPDATE_CACHE_TTL:
+        return _UPDATE_CACHE["data"]
+
+    repo = os.environ.get("GITHUB_REPO", DEFAULT_GITHUB_REPO).strip() or DEFAULT_GITHUB_REPO
+    branch = os.environ.get("GITHUB_BRANCH", DEFAULT_GITHUB_BRANCH).strip() or DEFAULT_GITHUB_BRANCH
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    current_commit = get_current_app_commit()
+    update_cmd = "git pull && APP_COMMIT=$(git rev-parse HEAD) docker compose up -d --build"
+
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "web-editor-update-checker",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    url = f"https://api.github.com/repos/{repo}/commits?sha={urllib.parse.quote(branch)}&per_page=5"
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            items = json.loads(resp.read().decode("utf-8"))
+        commits = [
+            {
+                "sha": item.get("sha", ""),
+                "short_sha": item.get("sha", "")[:7],
+                "message": (item.get("commit", {}).get("message") or "").splitlines()[0],
+                "date": item.get("commit", {}).get("committer", {}).get("date", ""),
+            }
+            for item in (items if isinstance(items, list) else [])
+        ]
+        latest_commit = commits[0]["sha"] if commits else ""
+        has_update = bool(
+            latest_commit and current_commit != "unknown" and not latest_commit.startswith(current_commit)
+        )
+        result = {
+            "ok": True,
+            "repo": repo,
+            "branch": branch,
+            "current_commit": current_commit,
+            "current_short": current_commit[:7] if current_commit != "unknown" else "unknown",
+            "latest_commit": latest_commit,
+            "latest_short": latest_commit[:7] if latest_commit else "",
+            "has_update": has_update,
+            "commits": commits,
+            "update_cmd": update_cmd,
+        }
+        _UPDATE_CACHE["ts"] = now
+        _UPDATE_CACHE["data"] = result
+        return result
+    except urllib.error.HTTPError as exc:
+        hint = "私有仓库请在 .env 中配置只读 GITHUB_TOKEN" if exc.code in {401, 403, 404} else f"HTTP {exc.code}"
+        return {
+            "ok": False,
+            "repo": repo,
+            "branch": branch,
+            "current_commit": current_commit,
+            "current_short": current_commit[:7] if current_commit != "unknown" else "unknown",
+            "has_update": False,
+            "error": f"检查更新失败（{hint}）",
+            "update_cmd": update_cmd,
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "repo": repo,
+            "branch": branch,
+            "current_commit": current_commit,
+            "current_short": current_commit[:7] if current_commit != "unknown" else "unknown",
+            "has_update": False,
+            "error": f"检查更新失败: {exc}",
+            "update_cmd": update_cmd,
+        }
+
+
 class EditorHandler(BaseHTTPRequestHandler):
     server_version = "LocalWebEditor/1.0"
 
@@ -737,6 +903,11 @@ class EditorHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"is_repo": False, "message": "已关闭本地工作区"})
                 return
             self._send_json(HTTPStatus.OK, get_git_status(root))
+            return
+
+        if parsed.path == "/api/version/check":
+            force = (params.get("refresh") or ["0"])[0] in {"1", "true"}
+            self._send_json(HTTPStatus.OK, check_app_update(force=force))
             return
 
         if parsed.path == "/api/history":

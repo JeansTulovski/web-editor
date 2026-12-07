@@ -2,6 +2,8 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+ARG APP_COMMIT=unknown
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/*
@@ -15,7 +17,8 @@ COPY static /app/static
 
 ENV HOST=0.0.0.0 \
     PORT=8080 \
-    DATA_DIR=/data
+    DATA_DIR=/data \
+    APP_COMMIT=${APP_COMMIT}
 
 EXPOSE 8080
 

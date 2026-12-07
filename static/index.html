@@ -58,6 +58,8 @@
           <button id="btn-save" class="btn btn-primary">保存</button>
           <button id="btn-history" class="btn">历史版本</button>
           <button id="btn-git" class="btn">Git <span id="git-badge" class="git-badge"></span></button>
+          <span class="toolbar-divider" aria-hidden="true"></span>
+          <button id="btn-update" class="btn btn-system" title="检查版本更新">版本更新<span id="update-dot" class="update-dot hidden"></span></button>
         </div>
       </header>
 
@@ -226,6 +228,29 @@
             <button type="submit" class="btn btn-primary">保存主机</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <div id="update-modal" class="modal hidden">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 style="margin:0;">版本更新</h3>
+        <button id="btn-update-close" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="update-summary" class="update-summary">正在检查更新...</div>
+        <div class="field-label">最近提交记录（origin/main）</div>
+        <div id="update-commits" class="update-commits"></div>
+        <div class="field-label">更新命令</div>
+        <div class="update-cmd-row">
+          <code id="update-cmd" class="update-cmd"></code>
+          <button id="btn-copy-update-cmd" class="btn" type="button">复制</button>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between;">
+        <button id="btn-update-refresh" class="btn" type="button">重新检查</button>
+        <button id="btn-update-close-footer" class="btn btn-primary" type="button">关闭</button>
       </div>
     </div>
   </div>

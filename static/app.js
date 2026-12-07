@@ -63,6 +63,11 @@ const els = {
   hostPassphrase: document.getElementById("host-passphrase"),
   hostIgnorePaths: document.getElementById("host-ignore-paths"),
   hostTestMsg: document.getElementById("host-test-msg"),
+  updateDot: document.getElementById("update-dot"),
+  updateModal: document.getElementById("update-modal"),
+  updateSummary: document.getElementById("update-summary"),
+  updateCommits: document.getElementById("update-commits"),
+  updateCmd: document.getElementById("update-cmd"),
 };
 
 async function api(url, options = {}) {
@@ -1026,6 +1031,60 @@ els.hostForm.addEventListener("submit", async (e) => {
   }
 });
 
+// Version update checker
+async function checkAppUpdate(force = false) {
+  try {
+    const data = await api(`/api/version/check${force ? "?refresh=1" : ""}`);
+    els.updateDot.classList.toggle("hidden", !data.has_update);
+    els.updateCmd.textContent = data.update_cmd || "git pull && docker compose up -d --build";
+
+    if (!data.ok) {
+      els.updateSummary.textContent = `当前版本: ${data.current_short || "unknown"} · ${data.error || "检查失败"}`;
+      els.updateCommits.innerHTML = '<div class="muted" style="padding:8px;">暂无提交记录</div>';
+      return data;
+    }
+
+    if (data.has_update) {
+      els.updateSummary.innerHTML = `发现新版本：当前 <code>${data.current_short}</code> → 最新 <code>${data.latest_short}</code>（${data.repo}@${data.branch}）`;
+    } else {
+      els.updateSummary.innerHTML = `已是最新版本：<code>${data.current_short}</code>（${data.repo}@${data.branch}）`;
+    }
+
+    const commits = data.commits || [];
+    els.updateCommits.innerHTML = commits.length
+      ? commits
+          .map(
+            (c) =>
+              `<div class="update-commit-item"><code>${c.short_sha}</code><span>${(c.message || "").replace(/</g, "&lt;")}</span></div>`
+          )
+          .join("")
+      : '<div class="muted" style="padding:8px;">暂无提交记录</div>';
+    return data;
+  } catch (err) {
+    els.updateSummary.textContent = `检查更新失败: ${err.message}`;
+    return null;
+  }
+}
+
+document.getElementById("btn-update").addEventListener("click", async () => {
+  els.updateModal.classList.remove("hidden");
+  await checkAppUpdate(false);
+});
+document.getElementById("btn-update-refresh").addEventListener("click", () => checkAppUpdate(true));
+document.getElementById("btn-update-close").addEventListener("click", () => els.updateModal.classList.add("hidden"));
+document.getElementById("btn-update-close-footer").addEventListener("click", () => els.updateModal.classList.add("hidden"));
+els.updateModal.addEventListener("click", (e) => {
+  if (e.target === els.updateModal) els.updateModal.classList.add("hidden");
+});
+document.getElementById("btn-copy-update-cmd").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(els.updateCmd.textContent);
+    setStatus("已复制更新命令", "ok");
+  } catch {
+    setStatus("复制失败，请手动复制", "warn");
+  }
+});
+
 // Init
 refreshHosts().then(async () => {
   await refreshFiles();
@@ -1033,3 +1092,4 @@ refreshHosts().then(async () => {
     await refreshGitStatus();
   }
 });
+checkAppUpdate(false);

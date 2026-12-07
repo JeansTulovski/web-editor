@@ -177,6 +177,18 @@ html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystem
 .btn-primary:hover { background: var(--primary-hover); }
 .btn-danger { color: var(--err); }
 .git-badge { font-size: 11px; color: var(--warn); margin-left: 2px; }
+.toolbar-divider { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
+.btn-system { position: relative; }
+.update-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--err);
+  border: 1px solid var(--bg-elev);
+}
 
 .empty-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--muted); }
 .empty-state h2 { color: var(--text); margin-bottom: 8px; font-size: 18px; }
@@ -360,6 +372,44 @@ html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystem
 .host-form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .form-row { display: flex; flex-direction: column; gap: 4px; }
+
+.update-summary {
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.update-summary code, .update-commit-item code { font-family: var(--mono); color: var(--primary); }
+.update-commits {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.update-commit-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.update-cmd-row { display: flex; align-items: center; gap: 8px; }
+.update-cmd {
+  flex: 1;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
 
 @media (max-width: 768px) {
   .app-shell { flex-direction: column; }
