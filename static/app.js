@@ -16,6 +16,8 @@ const state = {
   virtualRange: { start: -1, end: -1 },
   rulesRenderLimit: 300,
   rulesCache: { content: null, analysis: null },
+  undoStack: [],
+  redoStack: [],
 };
 
 function escapeHtml(str) {
@@ -102,6 +104,7 @@ const els = {
   findBar: document.getElementById("find-bar"),
   findInput: document.getElementById("find-input"),
   findCount: document.getElementById("find-count"),
+  btnUndo: document.getElementById("btn-undo"),
 };
 
 async function api(url, options = {}) {
@@ -627,6 +630,7 @@ async function openFile(path, targetLine = null, hostOverride = null) {
       els.currentPath.title = data.path;
     }
     els.editor.value = data.content;
+    resetUndoHistory(data.content);
     if (els.codeWrapper) {
       els.codeWrapper.scrollTop = 0;
       els.codeWrapper.scrollLeft = 0;
@@ -704,7 +708,9 @@ async function formatCurrent() {
       method: "POST",
       body: JSON.stringify({ path: state.currentPath, content: els.editor.value }),
     });
+    pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
     els.editor.value = data.content;
+    syncCommittedSnapshot();
     syncAndRenderEditor();
     updateDirtyBadge();
     applyValidation(data.validation);
@@ -767,8 +773,10 @@ async function renderRulesTable(forceAnalyze = false) {
     input.className = "rule-input";
     input.value = item.raw;
     input.addEventListener("change", () => {
+      pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
       lines[item.line - 1] = input.value;
       els.editor.value = lines.join("\n");
+      syncCommittedSnapshot();
       updateLineNumbers();
       updateDirtyBadge();
       renderRulesTable();
@@ -783,6 +791,7 @@ async function renderRulesTable(forceAnalyze = false) {
     btnToggle.className = "btn";
     btnToggle.textContent = item.kind === "comment" ? "启用" : "禁用";
     btnToggle.addEventListener("click", () => {
+      pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
       const cur = lines[item.line - 1];
       const trimmed = cur.trimStart();
       if (trimmed.startsWith("#")) {
@@ -791,6 +800,7 @@ async function renderRulesTable(forceAnalyze = false) {
         lines[item.line - 1] = `# ${cur}`;
       }
       els.editor.value = lines.join("\n");
+      syncCommittedSnapshot();
       updateLineNumbers();
       updateDirtyBadge();
       renderRulesTable();
@@ -800,8 +810,10 @@ async function renderRulesTable(forceAnalyze = false) {
     btnDel.className = "btn btn-danger";
     btnDel.textContent = "删除";
     btnDel.addEventListener("click", () => {
+      pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
       lines.splice(item.line - 1, 1);
       els.editor.value = lines.join("\n");
+      syncCommittedSnapshot();
       updateLineNumbers();
       updateDirtyBadge();
       renderRulesTable();
@@ -860,6 +872,84 @@ async function switchMode(mode) {
   showPane(mode);
   if (mode === "rules") await renderRulesTable();
   if (mode === "preview") renderMarkdownPreview(els.editor.value);
+}
+
+const MAX_UNDO_STEPS = 50;
+let lastCommittedSnapshot = { value: "", start: 0, end: 0 };
+let lastInputSnapTime = 0;
+
+function updateUndoButtonState() {
+  if (els.btnUndo) els.btnUndo.disabled = state.undoStack.length === 0;
+}
+
+function syncCommittedSnapshot() {
+  lastCommittedSnapshot = {
+    value: els.editor.value,
+    start: els.editor.selectionStart || 0,
+    end: els.editor.selectionEnd || 0,
+  };
+}
+
+function resetUndoHistory(content = "") {
+  state.undoStack = [];
+  state.redoStack = [];
+  lastCommittedSnapshot = { value: content, start: 0, end: 0 };
+  lastInputSnapTime = 0;
+  updateUndoButtonState();
+}
+
+function pushUndoState(value, start = 0, end = 0) {
+  const top = state.undoStack[state.undoStack.length - 1];
+  if (top && top.value === value) return;
+  state.undoStack.push({ value, start, end });
+  if (state.undoStack.length > MAX_UNDO_STEPS) {
+    state.undoStack.shift();
+  }
+  state.redoStack = [];
+  updateUndoButtonState();
+}
+
+function applyHistoryEntry(entry) {
+  els.editor.value = entry.value;
+  els.editor.focus({ preventScroll: true });
+  const len = entry.value.length;
+  const s = Math.max(0, Math.min(len, entry.start || 0));
+  const e = Math.max(s, Math.min(len, entry.end || s));
+  els.editor.setSelectionRange(s, e);
+  lastEditorSelection = { start: s, end: e };
+  syncCommittedSnapshot();
+  lastInputSnapTime = 0;
+  syncAndRenderEditor();
+  updateDirtyBadge();
+  updateCursorPos();
+  scheduleAutoValidate();
+  updateUndoButtonState();
+  if (state.mode === "rules") renderRulesTable(true);
+  if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
+}
+
+function performUndo() {
+  if (!state.currentPath || !state.undoStack.length) return;
+  const prev = state.undoStack.pop();
+  state.redoStack.push({
+    value: els.editor.value,
+    start: els.editor.selectionStart || 0,
+    end: els.editor.selectionEnd || 0,
+  });
+  applyHistoryEntry(prev);
+  setStatus("已撤回", "ok");
+}
+
+function performRedo() {
+  if (!state.currentPath || !state.redoStack.length) return;
+  const next = state.redoStack.pop();
+  state.undoStack.push({
+    value: els.editor.value,
+    start: els.editor.selectionStart || 0,
+    end: els.editor.selectionEnd || 0,
+  });
+  applyHistoryEntry(next);
+  setStatus("已重做", "ok");
 }
 
 let lastEditorSelection = { start: 0, end: 0 };
@@ -936,11 +1026,13 @@ function applyBlockComment(mode = "toggle") {
   }
 
   const newBlock = updated.join("\n");
+  pushUndoState(text, selStart, selEnd);
   els.editor.value = text.slice(0, lineStart) + newBlock + text.slice(lineEnd);
   const nextEnd = lineStart + newBlock.length;
   els.editor.focus({ preventScroll: true });
   els.editor.setSelectionRange(lineStart, nextEnd);
   lastEditorSelection = { start: lineStart, end: nextEnd };
+  syncCommittedSnapshot();
   syncAndRenderEditor();
   updateDirtyBadge();
   updateCursorPos();
@@ -950,6 +1042,14 @@ function applyBlockComment(mode = "toggle") {
 
 // Event bindings
 els.editor.addEventListener("input", () => {
+  const now = Date.now();
+  if (els.editor.value !== lastCommittedSnapshot.value) {
+    if (now - lastInputSnapTime > 400 || state.undoStack.length === 0) {
+      pushUndoState(lastCommittedSnapshot.value, lastCommittedSnapshot.start, lastCommittedSnapshot.end);
+      lastInputSnapTime = now;
+    }
+  }
+  syncCommittedSnapshot();
   saveEditorSelection();
   scheduleVirtualRender();
   updateDirtyBadge();
@@ -981,8 +1081,10 @@ els.editor.addEventListener("keydown", (e) => {
     e.preventDefault();
     const start = els.editor.selectionStart;
     const end = els.editor.selectionEnd;
+    pushUndoState(els.editor.value, start, end);
     els.editor.value = els.editor.value.slice(0, start) + "  " + els.editor.value.slice(end);
     els.editor.selectionStart = els.editor.selectionEnd = start + 2;
+    syncCommittedSnapshot();
     scheduleVirtualRender();
     updateDirtyBadge();
     scheduleAutoValidate();
@@ -995,6 +1097,15 @@ els.editor.addEventListener("keydown", (e) => {
     e.preventDefault();
     applyBlockComment("toggle");
   }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    if (e.shiftKey) performRedo();
+    else performUndo();
+  }
+  if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "y") {
+    e.preventDefault();
+    performRedo();
+  }
 });
 
 document.querySelectorAll(".mode-btn").forEach((btn) => {
@@ -1005,6 +1116,10 @@ document.getElementById("btn-comment").addEventListener("mousedown", (e) => e.pr
 document.getElementById("btn-comment").addEventListener("click", () => applyBlockComment("comment"));
 document.getElementById("btn-uncomment").addEventListener("mousedown", (e) => e.preventDefault());
 document.getElementById("btn-uncomment").addEventListener("click", () => applyBlockComment("uncomment"));
+if (els.btnUndo) {
+  els.btnUndo.addEventListener("mousedown", (e) => e.preventDefault());
+  els.btnUndo.addEventListener("click", performUndo);
+}
 document.getElementById("btn-save").addEventListener("click", saveCurrentFile);
 document.getElementById("btn-format").addEventListener("click", formatCurrent);
 document.getElementById("btn-refresh").addEventListener("click", () => {
@@ -1089,9 +1204,11 @@ els.ruleFilter.addEventListener("input", () => {
 document.getElementById("btn-rule-add").addEventListener("click", () => {
   const val = els.ruleNewInput.value.trim();
   if (!val || !state.currentPath) return;
+  pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
   const base = els.editor.value.replace(/\n*$/, "");
   els.editor.value = (base ? base + "\n" : "") + val + "\n";
   els.ruleNewInput.value = "";
+  syncCommittedSnapshot();
   syncAndRenderEditor();
   updateDirtyBadge();
   renderRulesTable(true);
@@ -1104,7 +1221,9 @@ async function runDedup(sort) {
       method: "POST",
       body: JSON.stringify({ content: els.editor.value, sort }),
     });
+    pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
     els.editor.value = data.content;
+    syncCommittedSnapshot();
     syncAndRenderEditor();
     updateDirtyBadge();
     await renderRulesTable(true);
@@ -1140,7 +1259,9 @@ async function batchToggleFilteredRules(commentOut) {
     setStatus(commentOut ? "当前筛选结果中没有可注释的规则" : "当前筛选结果中没有可取消的注释", "ok");
     return;
   }
+  pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
   els.editor.value = nextLines.join("\n");
+  syncCommittedSnapshot();
   syncAndRenderEditor();
   updateDirtyBadge();
   await renderRulesTable(true);
@@ -1285,8 +1406,10 @@ async function openHistoryModal() {
             method: "POST",
             body: JSON.stringify({ host: targetHost, path: state.currentPath, version: item.version }),
           });
+          pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
           els.editor.value = res.content;
           state.savedContent = res.content;
+          syncCommittedSnapshot();
           updateLineNumbers();
           updateDirtyBadge();
           applyValidation(res.validation);
@@ -1746,7 +1869,9 @@ document.getElementById("btn-mobile-save").addEventListener("click", saveCurrent
 document.getElementById("btn-mobile-revert").addEventListener("click", async () => {
   if (!isDirty()) return;
   if (!confirm("确定放弃当前未保存修改，还原到上次保存的内容吗？")) return;
+  pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
   els.editor.value = state.savedContent;
+  syncCommittedSnapshot();
   syncAndRenderEditor();
   updateDirtyBadge();
   await validateCurrent();
