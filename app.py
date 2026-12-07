@@ -12,6 +12,7 @@ import posixpath
 import re
 import subprocess
 import urllib.parse
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,7 +45,10 @@ ALLOWED_EXTENSIONS = {
     ".py",
 }
 
-IGNORE_NAMES = {".git", "__pycache__", ".DS_Store", "node_modules", ".venv", "venv"}
+IGNORE_NAMES = {".git", "__pycache__", ".DS_Store", "node_modules", ".venv", "venv", ".history"}
+HISTORY_DIR_NAME = ".history"
+DEFAULT_HISTORY_MAX_VERSIONS = 20
+HISTORY_VERSION_RE = re.compile(r"^\d{8}_\d{6}(?:_\d{2})?$")
 
 
 def get_data_dir() -> Path:
@@ -67,6 +71,143 @@ def resolve_safe_path(rel_path: str, data_dir: Path | None = None) -> Path:
     if candidate != root and root not in candidate.parents:
         raise ValueError("非法路径：禁止访问工作目录之外的文件")
     return candidate
+
+
+def get_history_max_versions() -> int:
+    raw = os.environ.get("HISTORY_MAX_VERSIONS", "").strip()
+    if not raw:
+        return DEFAULT_HISTORY_MAX_VERSIONS
+    try:
+        val = int(raw)
+        return val if val > 0 else DEFAULT_HISTORY_MAX_VERSIONS
+    except ValueError:
+        return DEFAULT_HISTORY_MAX_VERSIONS
+
+
+def _ensure_not_history_path(root: Path, target: Path) -> str:
+    norm_rel = target.resolve().relative_to(root.resolve()).as_posix()
+    if norm_rel == HISTORY_DIR_NAME or norm_rel.startswith(f"{HISTORY_DIR_NAME}/"):
+        raise ValueError("禁止访问历史快照目录")
+    return norm_rel
+
+
+def _resolve_history_dir(root: Path, norm_rel: str) -> tuple[Path, str]:
+    rel_obj = Path(norm_rel)
+    history_parent = root / HISTORY_DIR_NAME / rel_obj.parent
+    return history_parent, rel_obj.name
+
+
+def _format_version_label(version: str) -> str:
+    base = f"{version[0:4]}-{version[4:6]}-{version[6:8]} {version[9:11]}:{version[11:13]}:{version[13:15]}"
+    if len(version) > 15 and version[15] == "_":
+        return f"{base} (#{version[16:]})"
+    return base
+
+
+def _iter_history_entries(history_parent: Path, filename: str) -> list[tuple[str, Path]]:
+    if not history_parent.is_dir():
+        return []
+    prefix = f"{filename}."
+    entries: list[tuple[str, Path]] = []
+    for item in history_parent.iterdir():
+        if not item.is_file() or not item.name.startswith(prefix):
+            continue
+        ver = item.name[len(prefix):]
+        if HISTORY_VERSION_RE.fullmatch(ver):
+            entries.append((ver, item))
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    return entries
+
+
+def _prune_history_snapshots(history_parent: Path, filename: str, max_versions: int) -> None:
+    entries = _iter_history_entries(history_parent, filename)
+    for _, old_path in entries[max_versions:]:
+        try:
+            old_path.unlink()
+        except OSError:
+            pass
+
+
+def create_history_snapshot(root: Path, target: Path, new_content: str | None = None) -> str | None:
+    if not target.is_file():
+        return None
+    norm_rel = _ensure_not_history_path(root, target)
+    try:
+        old_content = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if new_content is not None and old_content == new_content:
+        return None
+
+    history_parent, filename = _resolve_history_dir(root, norm_rel)
+    history_parent.mkdir(parents=True, exist_ok=True)
+
+    base_ver = datetime.now().strftime("%Y%m%d_%H%M%S")
+    version = base_ver
+    snapshot_path = history_parent / f"{filename}.{version}"
+    if snapshot_path.exists():
+        for idx in range(1, 100):
+            candidate_ver = f"{base_ver}_{idx:02d}"
+            candidate_path = history_parent / f"{filename}.{candidate_ver}"
+            if not candidate_path.exists():
+                version = candidate_ver
+                snapshot_path = candidate_path
+                break
+
+    snapshot_path.write_text(old_content, encoding="utf-8")
+    _prune_history_snapshots(history_parent, filename, get_history_max_versions())
+    return version
+
+
+def list_history_snapshots(root: Path, rel_path: str) -> list[dict[str, Any]]:
+    target = resolve_safe_path(rel_path, root)
+    if target == root:
+        raise ValueError("文件路径不能为空")
+    norm_rel = _ensure_not_history_path(root, target)
+    history_parent, filename = _resolve_history_dir(root, norm_rel)
+    versions: list[dict[str, Any]] = []
+    for ver, item in _iter_history_entries(history_parent, filename):
+        stat = item.stat()
+        versions.append(
+            {
+                "version": ver,
+                "label": _format_version_label(ver),
+                "size": stat.st_size,
+                "mtime": int(stat.st_mtime),
+            }
+        )
+    return versions
+
+
+def read_history_snapshot(root: Path, rel_path: str, version: str) -> tuple[str, Path, Path]:
+    if not HISTORY_VERSION_RE.fullmatch(version):
+        raise ValueError("非法的历史版本标识")
+    target = resolve_safe_path(rel_path, root)
+    if target == root:
+        raise ValueError("文件路径不能为空")
+    norm_rel = _ensure_not_history_path(root, target)
+    history_root = (root / HISTORY_DIR_NAME).resolve()
+    history_parent, filename = _resolve_history_dir(root, norm_rel)
+    snapshot_path = (history_parent / f"{filename}.{version}").resolve()
+    if history_root not in snapshot_path.parents or not snapshot_path.is_file():
+        raise ValueError("指定的历史快照不存在")
+    return snapshot_path.read_text(encoding="utf-8"), target, snapshot_path
+
+
+def restore_history_snapshot(root: Path, rel_path: str, version: str) -> dict[str, Any]:
+    snapshot_content, target, _ = read_history_snapshot(root, rel_path, version)
+    norm_rel = _ensure_not_history_path(root, target)
+    if target.is_file():
+        create_history_snapshot(root, target, new_content=snapshot_content)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(snapshot_content, encoding="utf-8")
+    return {
+        "ok": True,
+        "path": norm_rel,
+        "version": version,
+        "content": snapshot_content,
+        "validation": validate_content(norm_rel, snapshot_content),
+    }
 
 
 def is_allowed_file(path: Path) -> bool:
@@ -443,6 +584,24 @@ class EditorHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, get_git_status(root))
             return
 
+        if parsed.path == "/api/history":
+            rel = (params.get("path") or [""])[0]
+            try:
+                self._send_json(HTTPStatus.OK, {"path": rel, "versions": list_history_snapshots(root, rel)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if parsed.path == "/api/history/content":
+            rel = (params.get("path") or [""])[0]
+            version = (params.get("version") or [""])[0]
+            try:
+                content, _, _ = read_history_snapshot(root, rel, version)
+                self._send_json(HTTPStatus.OK, {"path": rel, "version": version, "content": content})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
         self._serve_static(parsed.path)
 
     def do_POST(self) -> None:  # noqa: N802
@@ -465,12 +624,22 @@ class EditorHandler(BaseHTTPRequestHandler):
                     raise ValueError("文件路径不能为空")
                 content = str(body.get("content", ""))
                 target = resolve_safe_path(rel, root)
+                _ensure_not_history_path(root, target)
+                snapshot = create_history_snapshot(root, target, new_content=content) if target.is_file() else None
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
                 self._send_json(
                     HTTPStatus.OK,
-                    {"ok": True, "path": rel, "validation": validate_content(rel, content)},
+                    {"ok": True, "path": rel, "snapshot": snapshot, "validation": validate_content(rel, content)},
                 )
+                return
+
+            if parsed.path == "/api/history/restore":
+                rel = str(body.get("path", "")).strip()
+                version = str(body.get("version", "")).strip()
+                if not rel or not version:
+                    raise ValueError("文件路径和版本标识不能为空")
+                self._send_json(HTTPStatus.OK, restore_history_snapshot(root, rel, version))
                 return
 
             if parsed.path == "/api/mkdir":

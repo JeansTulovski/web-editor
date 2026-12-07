@@ -32,6 +32,12 @@ const els = {
   gitMessage: document.getElementById("git-message"),
   gitPullFirst: document.getElementById("git-pull-first"),
   gitLog: document.getElementById("git-log"),
+  historyModal: document.getElementById("history-modal"),
+  historyPath: document.getElementById("history-path"),
+  historyList: document.getElementById("history-list"),
+  historyPreviewWrap: document.getElementById("history-preview-wrap"),
+  historyPreviewTitle: document.getElementById("history-preview-title"),
+  historyPreview: document.getElementById("history-preview"),
 };
 
 async function api(url, options = {}) {
@@ -531,6 +537,111 @@ async function doGitSync(push) {
 }
 document.getElementById("btn-git-commit").addEventListener("click", () => doGitSync(false));
 document.getElementById("btn-git-push").addEventListener("click", () => doGitSync(true));
+
+// History modal
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function openHistoryModal() {
+  if (!state.currentPath) {
+    setStatus("请先选择要查看历史版本的文件", "warn");
+    return;
+  }
+  els.historyPath.textContent = state.currentPath;
+  els.historyPreviewWrap.classList.add("hidden");
+  els.historyPreview.textContent = "";
+  els.historyList.innerHTML = '<div class="muted" style="padding:12px;">加载中...</div>';
+  els.historyModal.classList.remove("hidden");
+
+  try {
+    const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}`);
+    const versions = data.versions || [];
+    els.historyList.innerHTML = "";
+    if (!versions.length) {
+      els.historyList.innerHTML = '<div class="muted" style="padding:12px;">暂无历史快照（修改并保存文件后会自动生成）</div>';
+      return;
+    }
+
+    for (const item of versions) {
+      const row = document.createElement("div");
+      row.className = "history-item";
+
+      const meta = document.createElement("div");
+      meta.className = "history-meta";
+      const timeEl = document.createElement("span");
+      timeEl.className = "history-time";
+      timeEl.textContent = item.label;
+      const sizeEl = document.createElement("span");
+      sizeEl.className = "muted";
+      sizeEl.textContent = formatBytes(item.size);
+      meta.appendChild(timeEl);
+      meta.appendChild(sizeEl);
+
+      const actions = document.createElement("div");
+      actions.className = "history-actions";
+
+      const btnPreview = document.createElement("button");
+      btnPreview.className = "btn";
+      btnPreview.textContent = "预览";
+      btnPreview.addEventListener("click", async () => {
+        try {
+          const res = await api(
+            `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}`
+          );
+          els.historyPreviewTitle.textContent = `快照内容：${item.label}`;
+          els.historyPreview.textContent = res.content;
+          els.historyPreviewWrap.classList.remove("hidden");
+        } catch (err) {
+          setStatus(err.message, "err");
+        }
+      });
+
+      const btnRestore = document.createElement("button");
+      btnRestore.className = "btn btn-primary";
+      btnRestore.textContent = "恢复";
+      btnRestore.addEventListener("click", async () => {
+        const extra = isDirty() ? "\n当前编辑器有未保存修改，将被覆盖。" : "";
+        if (!confirm(`确定将 ${state.currentPath} 恢复到 ${item.label} 吗？${extra}`)) return;
+        try {
+          const res = await api("/api/history/restore", {
+            method: "POST",
+            body: JSON.stringify({ path: state.currentPath, version: item.version }),
+          });
+          els.editor.value = res.content;
+          state.savedContent = res.content;
+          updateLineNumbers();
+          updateDirtyBadge();
+          applyValidation(res.validation);
+          if (state.mode === "rules") await renderRulesTable();
+          if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
+          await refreshGitStatus();
+          els.historyModal.classList.add("hidden");
+          setStatus(`已恢复到快照 ${item.label}`, "ok");
+        } catch (err) {
+          setStatus(err.message, "err");
+        }
+      });
+
+      actions.appendChild(btnPreview);
+      actions.appendChild(btnRestore);
+      row.appendChild(meta);
+      row.appendChild(actions);
+      els.historyList.appendChild(row);
+    }
+  } catch (err) {
+    els.historyList.innerHTML = `<div class="muted" style="padding:12px;color:var(--err);">${err.message}</div>`;
+  }
+}
+
+document.getElementById("btn-history").addEventListener("click", openHistoryModal);
+document.getElementById("btn-history-close").addEventListener("click", () => els.historyModal.classList.add("hidden"));
+document.getElementById("btn-history-close-footer").addEventListener("click", () => els.historyModal.classList.add("hidden"));
+els.historyModal.addEventListener("click", (e) => {
+  if (e.target === els.historyModal) els.historyModal.classList.add("hidden");
+});
 
 // Init
 refreshFiles();
