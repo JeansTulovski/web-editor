@@ -42,6 +42,7 @@ const els = {
   historyPreviewWrap: document.getElementById("history-preview-wrap"),
   historyPreviewTitle: document.getElementById("history-preview-title"),
   historyPreview: document.getElementById("history-preview"),
+  btnHistoryClear: document.getElementById("btn-history-clear"),
   hostSelect: document.getElementById("host-select"),
   hostsModal: document.getElementById("hosts-modal"),
   hostsList: document.getElementById("hosts-list"),
@@ -669,6 +670,7 @@ async function openHistoryModal() {
   els.historyPath.textContent = state.currentPath;
   els.historyPreviewWrap.classList.add("hidden");
   els.historyPreview.innerHTML = "";
+  els.btnHistoryClear.classList.add("hidden");
   els.historyList.innerHTML = '<div class="muted" style="padding:12px;">加载中...</div>';
   els.historyModal.classList.remove("hidden");
 
@@ -680,6 +682,7 @@ async function openHistoryModal() {
       els.historyList.innerHTML = '<div class="muted" style="padding:12px;">暂无历史快照（修改并保存文件后会自动生成）</div>';
       return;
     }
+    els.btnHistoryClear.classList.remove("hidden");
 
     for (const item of versions) {
       const row = document.createElement("div");
@@ -741,8 +744,26 @@ async function openHistoryModal() {
         }
       });
 
+      const btnDelete = document.createElement("button");
+      btnDelete.className = "btn btn-danger";
+      btnDelete.textContent = "彻底删除";
+      btnDelete.addEventListener("click", async () => {
+        if (!confirm(`确定彻底删除快照 ${item.label} 吗？删除后无法恢复。`)) return;
+        try {
+          await api(
+            `/api/history?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(state.currentHost)}`,
+            { method: "DELETE" }
+          );
+          await openHistoryModal();
+          setStatus(`已彻底删除快照 ${item.label}`, "ok");
+        } catch (err) {
+          setStatus(err.message, "err");
+        }
+      });
+
       actions.appendChild(btnPreview);
       actions.appendChild(btnRestore);
+      actions.appendChild(btnDelete);
       row.appendChild(meta);
       row.appendChild(actions);
       els.historyList.appendChild(row);
@@ -753,6 +774,20 @@ async function openHistoryModal() {
 }
 
 document.getElementById("btn-history").addEventListener("click", openHistoryModal);
+els.btnHistoryClear.addEventListener("click", async () => {
+  if (!state.currentPath) return;
+  if (!confirm(`确定彻底清空 ${state.currentPath} 的全部历史快照吗？删除后无法恢复。`)) return;
+  try {
+    const res = await api(
+      `/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(state.currentHost)}`,
+      { method: "DELETE" }
+    );
+    await openHistoryModal();
+    setStatus(`已清空 ${res.deleted || 0} 条历史快照`, "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
 document.getElementById("btn-history-close").addEventListener("click", () => els.historyModal.classList.add("hidden"));
 document.getElementById("btn-history-close-footer").addEventListener("click", () => els.historyModal.classList.add("hidden"));
 els.historyModal.addEventListener("click", (e) => {

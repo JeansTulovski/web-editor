@@ -268,6 +268,22 @@ def restore_history_snapshot(
     }
 
 
+def delete_history_snapshot(
+    root: Path, rel_path: str, version: str | None = None, host_id: str | None = None
+) -> int:
+    if version:
+        _, _, snapshot_path, _ = read_history_snapshot(root, rel_path, version, host_id=host_id)
+        snapshot_path.unlink()
+        return 1
+    norm_rel, _ = _normalize_rel_for_host(root, rel_path, host_id=host_id)
+    history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
+    deleted = 0
+    for _, item in _iter_history_entries(history_parent, filename):
+        item.unlink()
+        deleted += 1
+    return deleted
+
+
 def is_allowed_file(path: Path) -> bool:
     if path.name.startswith(".") and path.suffix not in ALLOWED_EXTENSIONS:
         return path.name in {".gitignore", ".env"}
@@ -859,6 +875,17 @@ class EditorHandler(BaseHTTPRequestHandler):
             try:
                 remote_hosts.delete_host(root, host_id)
                 self._send_json(HTTPStatus.OK, {"ok": True})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if parsed.path == "/api/history":
+            rel = (params.get("path") or [""])[0]
+            version = (params.get("version") or [""])[0].strip() or None
+            host_id = (params.get("host") or ["local"])[0].strip() or "local"
+            try:
+                deleted = delete_history_snapshot(root, rel, version=version, host_id=host_id)
+                self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted})
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return

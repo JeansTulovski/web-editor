@@ -154,7 +154,10 @@
       </div>
       <div class="modal-footer" style="justify-content: space-between;">
         <span class="muted">每次保存前自动快照，恢复前也会自动备份当前内容</span>
-        <button id="btn-history-close-footer" class="btn">关闭</button>
+        <div style="display:flex;gap:8px;">
+          <button id="btn-history-clear" class="btn btn-danger hidden">清空全部</button>
+          <button id="btn-history-close-footer" class="btn">关闭</button>
+        </div>
       </div>
     </div>
   </div>
