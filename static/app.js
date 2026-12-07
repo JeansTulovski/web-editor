@@ -71,6 +71,7 @@ const els = {
   updateCmd: document.getElementById("update-cmd"),
   sidebar: document.querySelector(".sidebar"),
   sidebarBackdrop: document.getElementById("sidebar-backdrop"),
+  btnFontReset: document.getElementById("btn-font-reset"),
 };
 
 async function api(url, options = {}) {
@@ -1110,6 +1111,51 @@ document.getElementById("btn-sidebar-close").addEventListener("click", () => set
 els.sidebarBackdrop.addEventListener("click", () => setMobileSidebar(false));
 els.emptyState.addEventListener("click", () => {
   if (window.innerWidth <= 768) setMobileSidebar(true);
+});
+
+// Editor font zoom (buttons + mobile pinch)
+const MIN_FONT_SIZE = 10;
+const MAX_FONT_SIZE = 22;
+const DEFAULT_FONT_SIZE = 13;
+let currentFontSize = DEFAULT_FONT_SIZE;
+
+function applyEditorFontSize(size) {
+  const clamped = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(size)));
+  currentFontSize = clamped;
+  document.documentElement.style.setProperty("--editor-font-size", `${clamped}px`);
+  if (els.btnFontReset) els.btnFontReset.textContent = `${clamped}px`;
+  localStorage.setItem("editor-font-size", String(clamped));
+}
+
+const savedFontSize = Number(localStorage.getItem("editor-font-size"));
+applyEditorFontSize(Number.isFinite(savedFontSize) && savedFontSize >= MIN_FONT_SIZE ? savedFontSize : DEFAULT_FONT_SIZE);
+
+document.getElementById("btn-font-dec").addEventListener("click", () => applyEditorFontSize(currentFontSize - 1));
+document.getElementById("btn-font-inc").addEventListener("click", () => applyEditorFontSize(currentFontSize + 1));
+els.btnFontReset.addEventListener("click", () => applyEditorFontSize(DEFAULT_FONT_SIZE));
+
+let pinchStartDist = 0;
+let pinchStartSize = DEFAULT_FONT_SIZE;
+function getTouchDist(touches) {
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.hypot(dx, dy);
+}
+els.codePane.addEventListener("touchstart", (e) => {
+  if (e.touches.length === 2) {
+    pinchStartDist = getTouchDist(e.touches);
+    pinchStartSize = currentFontSize;
+  }
+}, { passive: true });
+els.codePane.addEventListener("touchmove", (e) => {
+  if (e.touches.length === 2 && pinchStartDist > 0) {
+    e.preventDefault();
+    const scale = getTouchDist(e.touches) / pinchStartDist;
+    applyEditorFontSize(pinchStartSize * scale);
+  }
+}, { passive: false });
+els.codePane.addEventListener("touchend", () => {
+  pinchStartDist = 0;
 });
 
 // Init

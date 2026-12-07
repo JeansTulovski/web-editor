@@ -76,7 +76,7 @@
           <div id="line-numbers" class="line-numbers" aria-hidden="true"><span class="ln">1</span></div>
           <div class="code-stage">
             <pre id="code-highlight" class="code-highlight" aria-hidden="true"></pre>
-            <textarea id="code-editor" class="code-editor" spellcheck="false"></textarea>
+            <textarea id="code-editor" class="code-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
           </div>
         </div>
       </section>
@@ -111,7 +111,14 @@
 
       <footer class="statusbar">
         <span id="status-validation" class="status-msg">就绪</span>
-        <span id="status-cursor" class="muted">行 1, 列 1</span>
+        <div class="statusbar-right">
+          <div class="zoom-controls" title="调节代码字号（移动端支持双指捏合缩放）">
+            <button id="btn-font-dec" class="zoom-btn" type="button">A-</button>
+            <button id="btn-font-reset" class="zoom-btn zoom-val" type="button">13px</button>
+            <button id="btn-font-inc" class="zoom-btn" type="button">A+</button>
+          </div>
+          <span id="status-cursor" class="muted">行 1, 列 1</span>
+        </div>
       </footer>
     </main>
   </div>
