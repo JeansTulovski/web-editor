@@ -462,7 +462,7 @@ body.light .btn-system.has-update { color: #b45309; }
     transition: transform 0.2s ease;
   }
   .sidebar.open { transform: translateX(0); }
-  .topbar { padding: 8px 10px; gap: 8px; }
+  .topbar { padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); gap: 8px; }
   .file-info { width: 100%; }
   .toolbar {
     width: 100%;

@@ -56,7 +56,6 @@
             <button class="mode-btn" data-mode="rules">规则视图</button>
             <button class="mode-btn" data-mode="preview">MD 预览</button>
           </div>
-          <button id="btn-validate" class="btn">校验</button>
           <button id="btn-format" class="btn">格式化</button>
           <button id="btn-save" class="btn btn-primary">保存</button>
           <button id="btn-history" class="btn">历史版本</button>
@@ -76,7 +75,7 @@
           <div id="line-numbers" class="line-numbers" aria-hidden="true"><span class="ln">1</span></div>
           <div class="code-stage">
             <pre id="code-highlight" class="code-highlight" aria-hidden="true"></pre>
-            <textarea id="code-editor" class="code-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+            <textarea id="code-editor" name="code_buf" class="code-editor" spellcheck="false" autocomplete="nope" autocorrect="off" autocapitalize="none"></textarea>
           </div>
         </div>
       </section>

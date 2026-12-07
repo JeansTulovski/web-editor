@@ -564,7 +564,6 @@ document.querySelectorAll(".mode-btn").forEach((btn) => {
 });
 
 document.getElementById("btn-save").addEventListener("click", saveCurrentFile);
-document.getElementById("btn-validate").addEventListener("click", validateCurrent);
 document.getElementById("btn-format").addEventListener("click", formatCurrent);
 document.getElementById("btn-refresh").addEventListener("click", () => {
   refreshFiles();
