@@ -8,6 +8,7 @@
 </head>
 <body>
   <div class="app-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
     <aside class="sidebar">
       <div class="sidebar-header">
         <div class="brand">
@@ -19,6 +20,7 @@
           <button id="btn-new-dir" class="icon-btn" title="新建目录">+ 目录</button>
           <button id="btn-refresh" class="icon-btn" title="刷新目录">↻</button>
         </div>
+        <button id="btn-sidebar-close" class="icon-btn mobile-only" title="收起侧边栏">✕</button>
       </div>
 
       <div class="host-bar">
@@ -44,6 +46,7 @@
     <main class="main-area">
       <header class="topbar">
         <div class="file-info">
+          <button id="btn-sidebar-toggle" class="icon-btn mobile-only" title="文件列表">☰</button>
           <span id="current-path" class="current-path">未选择文件</span>
           <span id="dirty-badge" class="dirty-badge hidden">未保存</span>
         </div>

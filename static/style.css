@@ -52,7 +52,9 @@ html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystem
 .hidden { display: none !important; }
 .muted { color: var(--muted); font-size: 12px; }
 
-.app-shell { display: flex; height: 100vh; overflow: hidden; }
+.app-shell { display: flex; height: 100vh; height: 100dvh; overflow: hidden; }
+.mobile-only { display: none; }
+.sidebar-backdrop { display: none; }
 
 .sidebar {
   width: 280px;
@@ -426,6 +428,41 @@ body.light .btn-system.has-update { color: #b45309; }
 }
 
 @media (max-width: 768px) {
-  .app-shell { flex-direction: column; }
-  .sidebar { width: 100%; height: 220px; border-right: none; border-bottom: 1px solid var(--border); }
+  .mobile-only { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    z-index: 35;
+  }
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(84vw, 320px);
+    height: 100dvh;
+    z-index: 40;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+  .sidebar.open { transform: translateX(0); }
+  .topbar { padding: 8px 10px; gap: 8px; }
+  .file-info { width: 100%; }
+  .toolbar {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .toolbar::-webkit-scrollbar { display: none; }
+  .toolbar > * { flex-shrink: 0; }
+  .modal-card, .modal-card-wide { width: 94vw; max-height: 90dvh; display: flex; flex-direction: column; }
+  .modal-body { overflow-y: auto; }
+  .form-grid { grid-template-columns: 1fr; }
+  .history-item, .host-item { flex-direction: column; align-items: flex-start; }
+  .history-actions { width: 100%; justify-content: flex-end; }
+  .rules-toolbar { gap: 6px; }
+  .preview-pane { padding: 14px 16px; }
+  .search-box input, .host-select, .host-form input, .host-form select, .rules-toolbar input { font-size: 16px; }
 }

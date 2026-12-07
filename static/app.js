@@ -69,6 +69,8 @@ const els = {
   updateSummary: document.getElementById("update-summary"),
   updateCommits: document.getElementById("update-commits"),
   updateCmd: document.getElementById("update-cmd"),
+  sidebar: document.querySelector(".sidebar"),
+  sidebarBackdrop: document.getElementById("sidebar-backdrop"),
 };
 
 async function api(url, options = {}) {
@@ -322,6 +324,11 @@ function applyValidation(v) {
   else setStatus(v.message, "ok");
 }
 
+function setMobileSidebar(open) {
+  if (els.sidebar) els.sidebar.classList.toggle("open", open);
+  if (els.sidebarBackdrop) els.sidebarBackdrop.classList.toggle("hidden", !open);
+}
+
 async function openFile(path, targetLine = null) {
   if (isDirty() && !confirm("当前文件有未保存修改，确定切换吗？")) return;
   try {
@@ -339,6 +346,7 @@ async function openFile(path, targetLine = null) {
     if (targetLine && state.mode === "code") {
       jumpToLine(targetLine);
     }
+    setMobileSidebar(false);
   } catch (err) {
     setStatus(err.message, "err");
   }
@@ -1092,6 +1100,16 @@ document.getElementById("btn-copy-update-cmd").addEventListener("click", async (
   } catch {
     setStatus("复制失败，请手动复制", "warn");
   }
+});
+
+document.getElementById("btn-sidebar-toggle").addEventListener("click", () => {
+  const isOpen = els.sidebar && els.sidebar.classList.contains("open");
+  setMobileSidebar(!isOpen);
+});
+document.getElementById("btn-sidebar-close").addEventListener("click", () => setMobileSidebar(false));
+els.sidebarBackdrop.addEventListener("click", () => setMobileSidebar(false));
+els.emptyState.addEventListener("click", () => {
+  if (window.innerWidth <= 768) setMobileSidebar(true);
 });
 
 // Init
