@@ -172,62 +172,62 @@
       </div>
       <div class="modal-body">
         <div id="hosts-list" class="hosts-list"></div>
-        <form id="host-form" class="host-form" autocomplete="off">
+        <div id="host-form" class="host-form">
           <input id="host-id" type="hidden">
           <div class="form-grid">
             <div class="form-row">
-              <label class="field-label" for="host-name">名称</label>
-              <input id="host-name" type="text" placeholder="例如：软路由 / 香港VPS" required>
+              <span class="field-label">名称</span>
+              <input id="host-name" type="text" placeholder="例如：软路由 / 香港VPS" autocomplete="off">
             </div>
             <div class="form-row">
-              <label class="field-label" for="host-ip">IP / 域名</label>
-              <input id="host-ip" type="text" placeholder="192.168.1.1" required>
+              <span class="field-label">IP / 域名</span>
+              <input id="host-ip" type="text" placeholder="192.168.1.1" autocomplete="off">
             </div>
             <div class="form-row">
-              <label class="field-label" for="host-port">端口</label>
-              <input id="host-port" type="number" value="22" min="1" max="65535" required>
+              <span class="field-label">端口</span>
+              <input id="host-port" type="number" value="22" min="1" max="65535" autocomplete="off">
             </div>
             <div class="form-row">
-              <label class="field-label" for="host-user">用户名</label>
-              <input id="host-user" type="text" placeholder="root" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" required>
+              <span class="field-label">用户名</span>
+              <input id="host-acct" type="text" placeholder="root" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
             </div>
             <div class="form-row">
-              <label class="field-label" for="host-auth-type">认证方式</label>
+              <span class="field-label">认证方式</span>
               <select id="host-auth-type">
                 <option value="password">密码</option>
                 <option value="key">私钥路径</option>
               </select>
             </div>
             <div class="form-row">
-              <label class="field-label" for="host-root-dir">远程根目录</label>
-              <input id="host-root-dir" type="text" value="/etc" placeholder="/etc/openclash" required>
+              <span class="field-label">远程根目录</span>
+              <input id="host-root-dir" type="text" value="/etc" placeholder="/etc/openclash" autocomplete="off">
             </div>
           </div>
           <div id="host-password-row" class="form-row">
-            <label class="field-label" for="host-password">密码（编辑时留空则保留原密码）</label>
-            <input id="host-password" type="text" class="secret-input" placeholder="输入 SSH 密码" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
+            <span class="field-label">SSH 凭据（编辑时留空则保留原值）</span>
+            <input id="host-cred" type="text" class="secret-input" placeholder="输入 SSH 凭据" readonly onfocus="this.removeAttribute('readonly')" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
           </div>
           <div id="host-key-fields" class="form-grid hidden">
             <div class="form-row">
-              <label class="field-label" for="host-key-path">私钥路径（容器/宿主机路径）</label>
+              <span class="field-label">私钥路径（容器/宿主机路径）</span>
               <input id="host-key-path" type="text" placeholder="/root/.ssh/id_ed25519" autocomplete="off">
             </div>
             <div class="form-row">
-              <label class="field-label" for="host-passphrase">私钥口令（可选，留空保留）</label>
-              <input id="host-passphrase" type="text" class="secret-input" placeholder="无口令可留空" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
+              <span class="field-label">私钥口令（可选，留空保留）</span>
+              <input id="host-key-cred" type="text" class="secret-input" placeholder="可留空" readonly onfocus="this.removeAttribute('readonly')" autocomplete="off" data-bwignore="true" data-1p-ignore="true" data-lpignore="true">
             </div>
           </div>
           <div class="form-row">
-            <label class="field-label" for="host-ignore-paths">忽略目录/路径（逗号分隔，仅隐藏显示不删除远程文件）</label>
-            <input id="host-ignore-paths" type="text" placeholder="例如：logs, cache, sub/tmp">
+            <span class="field-label">忽略目录/路径（逗号分隔，仅隐藏显示不删除远程文件）</span>
+            <input id="host-ignore-paths" type="text" placeholder="例如：logs, cache, sub/tmp" autocomplete="off">
           </div>
           <div id="host-test-msg" class="muted hidden"></div>
           <div class="modal-footer" style="padding:10px 0 0; border-top:none;">
             <button type="button" id="btn-host-reset" class="btn">清空</button>
             <button type="button" id="btn-host-test" class="btn">测试连接</button>
-            <button type="submit" class="btn btn-primary">保存主机</button>
+            <button type="button" id="btn-host-save" class="btn btn-primary">保存主机</button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   </div>

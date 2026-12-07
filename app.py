@@ -690,6 +690,14 @@ def get_current_app_commit() -> str:
                 return out.strip()
         except Exception:
             pass
+    commit_file = BASE_DIR / ".app_commit"
+    if commit_file.is_file():
+        try:
+            val = commit_file.read_text(encoding="utf-8").strip()
+            if val and val != "unknown":
+                return val
+        except OSError:
+            pass
     return os.environ.get("APP_COMMIT", "").strip() or "unknown"
 
 
@@ -702,7 +710,7 @@ def check_app_update(force: bool = False) -> dict[str, Any]:
     branch = os.environ.get("GITHUB_BRANCH", DEFAULT_GITHUB_BRANCH).strip() or DEFAULT_GITHUB_BRANCH
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     current_commit = get_current_app_commit()
-    update_cmd = "git pull && APP_COMMIT=$(git rev-parse HEAD) docker compose up -d --build"
+    update_cmd = "git pull && docker compose up -d --build"
 
     headers = {
         "Accept": "application/vnd.github+json",

@@ -53,16 +53,17 @@ const els = {
   hostName: document.getElementById("host-name"),
   hostIp: document.getElementById("host-ip"),
   hostPort: document.getElementById("host-port"),
-  hostUser: document.getElementById("host-user"),
+  hostUser: document.getElementById("host-acct"),
   hostAuthType: document.getElementById("host-auth-type"),
   hostRootDir: document.getElementById("host-root-dir"),
   hostPasswordRow: document.getElementById("host-password-row"),
-  hostPassword: document.getElementById("host-password"),
+  hostPassword: document.getElementById("host-cred"),
   hostKeyFields: document.getElementById("host-key-fields"),
   hostKeyPath: document.getElementById("host-key-path"),
-  hostPassphrase: document.getElementById("host-passphrase"),
+  hostPassphrase: document.getElementById("host-key-cred"),
   hostIgnorePaths: document.getElementById("host-ignore-paths"),
   hostTestMsg: document.getElementById("host-test-msg"),
+  btnUpdate: document.getElementById("btn-update"),
   updateDot: document.getElementById("update-dot"),
   updateModal: document.getElementById("update-modal"),
   updateSummary: document.getElementById("update-summary"),
@@ -864,11 +865,17 @@ function toggleHostAuthFields() {
 }
 
 function resetHostForm() {
-  els.hostForm.reset();
   els.hostId.value = "";
+  els.hostName.value = "";
+  els.hostIp.value = "";
   els.hostPort.value = "22";
+  els.hostUser.value = "";
   els.hostRootDir.value = "/etc";
   els.hostAuthType.value = "password";
+  els.hostPassword.value = "";
+  els.hostKeyPath.value = "";
+  els.hostPassphrase.value = "";
+  els.hostIgnorePaths.value = "";
   els.hostTestMsg.classList.add("hidden");
   toggleHostAuthFields();
 }
@@ -1015,8 +1022,7 @@ document.getElementById("btn-host-test").addEventListener("click", async () => {
   }
 });
 
-els.hostForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
+document.getElementById("btn-host-save").addEventListener("click", async () => {
   try {
     const res = await api("/api/hosts", {
       method: "POST",
@@ -1036,6 +1042,7 @@ async function checkAppUpdate(force = false) {
   try {
     const data = await api(`/api/version/check${force ? "?refresh=1" : ""}`);
     els.updateDot.classList.toggle("hidden", !data.has_update);
+    els.btnUpdate.classList.toggle("has-update", Boolean(data.has_update));
     els.updateCmd.textContent = data.update_cmd || "git pull && docker compose up -d --build";
 
     if (!data.ok) {
@@ -1046,6 +1053,8 @@ async function checkAppUpdate(force = false) {
 
     if (data.has_update) {
       els.updateSummary.innerHTML = `发现新版本：当前 <code>${data.current_short}</code> → 最新 <code>${data.latest_short}</code>（${data.repo}@${data.branch}）`;
+    } else if (data.current_short === "unknown") {
+      els.updateSummary.innerHTML = `当前版本未知，远端最新：<code>${data.latest_short}</code>（${data.repo}@${data.branch}）`;
     } else {
       els.updateSummary.innerHTML = `已是最新版本：<code>${data.current_short}</code>（${data.repo}@${data.branch}）`;
     }

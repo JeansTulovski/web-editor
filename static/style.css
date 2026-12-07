@@ -179,7 +179,20 @@ html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystem
 .btn-danger { color: var(--err); }
 .git-badge { font-size: 11px; color: var(--warn); margin-left: 2px; }
 .toolbar-divider { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
-.btn-system { position: relative; }
+.btn-system {
+  position: relative;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+}
+.btn-system:hover { background: rgba(16, 185, 129, 0.24); }
+.btn-system.has-update {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.6);
+  color: var(--warn);
+}
+body.light .btn-system { color: #047857; border-color: rgba(4, 120, 87, 0.4); }
+body.light .btn-system.has-update { color: #b45309; }
 .update-dot {
   position: absolute;
   top: -3px;
