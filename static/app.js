@@ -862,15 +862,111 @@ async function switchMode(mode) {
   if (mode === "preview") renderMarkdownPreview(els.editor.value);
 }
 
+let lastEditorSelection = { start: 0, end: 0 };
+function saveEditorSelection() {
+  lastEditorSelection = {
+    start: els.editor.selectionStart || 0,
+    end: els.editor.selectionEnd || 0,
+  };
+}
+
+function getCommentConfig(filePath) {
+  const p = (filePath || "").toLowerCase();
+  if (p.endsWith(".ini")) return { prefix: "; ", matchRe: /^(\s*)(?:;|#)\s?/ };
+  if (/\.(js|ts|jsx|tsx|css|jsonc|go|c|cpp|java|rs)$/.test(p)) {
+    return { prefix: "// ", matchRe: /^(\s*)\/\/\s?/ };
+  }
+  if (/\.(list|rules|txt|acl)$/.test(p)) {
+    return { prefix: "# ", matchRe: /^(\s*)(?:#|\/\/|;)\s?/ };
+  }
+  return { prefix: "# ", matchRe: /^(\s*)#\s?/ };
+}
+
+function applyBlockComment(mode = "toggle") {
+  if (!state.currentPath) return;
+  if (state.mode !== "code") switchMode("code");
+
+  const text = els.editor.value;
+  let selStart = els.editor.selectionStart || 0;
+  let selEnd = els.editor.selectionEnd || 0;
+  if (document.activeElement !== els.editor && selStart === selEnd && lastEditorSelection.end > lastEditorSelection.start) {
+    selStart = Math.min(text.length, lastEditorSelection.start);
+    selEnd = Math.min(text.length, lastEditorSelection.end);
+  }
+
+  const lineStart = text.lastIndexOf("\n", Math.max(0, selStart - 1)) + 1;
+  const effectiveEnd = selEnd > selStart && text[selEnd - 1] === "\n" ? selEnd - 1 : selEnd;
+  let lineEnd = text.indexOf("\n", effectiveEnd);
+  if (lineEnd === -1) lineEnd = text.length;
+
+  const block = text.slice(lineStart, lineEnd);
+  const blockLines = block.split("\n");
+  const { prefix, matchRe } = getCommentConfig(state.currentPath);
+
+  let action = mode;
+  if (action === "toggle") {
+    const nonEmpty = blockLines.filter((l) => l.trim().length > 0);
+    action = nonEmpty.length > 0 && nonEmpty.every((l) => matchRe.test(l)) ? "uncomment" : "comment";
+  }
+
+  let changed = 0;
+  const updated = blockLines.map((line, idx) => {
+    if (action === "comment") {
+      if (!line.trim()) {
+        if (blockLines.length === 1 && idx === 0) {
+          changed += 1;
+          return prefix;
+        }
+        return line;
+      }
+      if (matchRe.test(line)) return line;
+      changed += 1;
+      return line.replace(/^(\s*)/, `$1${prefix}`);
+    }
+    if (matchRe.test(line)) {
+      changed += 1;
+      return line.replace(matchRe, "$1");
+    }
+    return line;
+  });
+
+  if (changed === 0) {
+    setStatus(action === "comment" ? "选中行已全部注释" : "选中行没有可取消的注释", "ok");
+    return;
+  }
+
+  const newBlock = updated.join("\n");
+  els.editor.value = text.slice(0, lineStart) + newBlock + text.slice(lineEnd);
+  const nextEnd = lineStart + newBlock.length;
+  els.editor.focus({ preventScroll: true });
+  els.editor.setSelectionRange(lineStart, nextEnd);
+  lastEditorSelection = { start: lineStart, end: nextEnd };
+  syncAndRenderEditor();
+  updateDirtyBadge();
+  updateCursorPos();
+  scheduleAutoValidate();
+  setStatus(action === "comment" ? `已批量注释 ${changed} 行` : `已批量取消注释 ${changed} 行`, "ok");
+}
+
 // Event bindings
 els.editor.addEventListener("input", () => {
+  saveEditorSelection();
   scheduleVirtualRender();
   updateDirtyBadge();
   updateCursorPos();
   scheduleAutoValidate();
 });
-els.editor.addEventListener("click", updateCursorPos);
-els.editor.addEventListener("keyup", updateCursorPos);
+els.editor.addEventListener("click", () => {
+  saveEditorSelection();
+  updateCursorPos();
+});
+els.editor.addEventListener("keyup", () => {
+  saveEditorSelection();
+  updateCursorPos();
+});
+els.editor.addEventListener("select", saveEditorSelection);
+els.editor.addEventListener("mouseup", saveEditorSelection);
+els.editor.addEventListener("touchend", saveEditorSelection, { passive: true });
 let scrollVirtualRaf = 0;
 (els.codeWrapper || els.editor).addEventListener("scroll", () => {
   if (!scrollVirtualRaf) {
@@ -895,12 +991,20 @@ els.editor.addEventListener("keydown", (e) => {
     e.preventDefault();
     saveCurrentFile();
   }
+  if ((e.metaKey || e.ctrlKey) && e.key === "/") {
+    e.preventDefault();
+    applyBlockComment("toggle");
+  }
 });
 
 document.querySelectorAll(".mode-btn").forEach((btn) => {
   btn.addEventListener("click", () => switchMode(btn.dataset.mode));
 });
 
+document.getElementById("btn-comment").addEventListener("mousedown", (e) => e.preventDefault());
+document.getElementById("btn-comment").addEventListener("click", () => applyBlockComment("comment"));
+document.getElementById("btn-uncomment").addEventListener("mousedown", (e) => e.preventDefault());
+document.getElementById("btn-uncomment").addEventListener("click", () => applyBlockComment("uncomment"));
 document.getElementById("btn-save").addEventListener("click", saveCurrentFile);
 document.getElementById("btn-format").addEventListener("click", formatCurrent);
 document.getElementById("btn-refresh").addEventListener("click", () => {
@@ -1011,6 +1115,39 @@ async function runDedup(sort) {
 }
 document.getElementById("btn-rule-dedup").addEventListener("click", () => runDedup(false));
 document.getElementById("btn-rule-dedup-sort").addEventListener("click", () => runDedup(true));
+
+async function batchToggleFilteredRules(commentOut) {
+  if (!state.currentPath) return;
+  const filter = els.ruleFilter.value.trim().toLowerCase();
+  const lines = els.editor.value.split("\n");
+  let changed = 0;
+  const nextLines = lines.map((raw) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return raw;
+    if (filter && !raw.toLowerCase().includes(filter)) return raw;
+    const isComment = trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith(";");
+    if (commentOut && !isComment) {
+      changed += 1;
+      return raw.replace(/^(\s*)/, "$1# ");
+    }
+    if (!commentOut && isComment) {
+      changed += 1;
+      return raw.replace(/^(\s*)(?:#|\/\/|;)\s?/, "$1");
+    }
+    return raw;
+  });
+  if (changed === 0) {
+    setStatus(commentOut ? "当前筛选结果中没有可注释的规则" : "当前筛选结果中没有可取消的注释", "ok");
+    return;
+  }
+  els.editor.value = nextLines.join("\n");
+  syncAndRenderEditor();
+  updateDirtyBadge();
+  await renderRulesTable(true);
+  setStatus(commentOut ? `已批量注释 ${changed} 条规则` : `已批量取消注释 ${changed} 条规则`, "ok");
+}
+document.getElementById("btn-rule-comment-all").addEventListener("click", () => batchToggleFilteredRules(true));
+document.getElementById("btn-rule-uncomment-all").addEventListener("click", () => batchToggleFilteredRules(false));
 
 document.getElementById("btn-theme").addEventListener("click", () => {
   document.body.classList.toggle("light");
