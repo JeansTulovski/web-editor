@@ -1,0 +1,537 @@
+const state = {
+  tree: [],
+  currentPath: "",
+  savedContent: "",
+  mode: "code",
+  expandedDirs: new Set(),
+};
+
+const els = {
+  fileTree: document.getElementById("file-tree"),
+  searchInput: document.getElementById("global-search"),
+  searchResults: document.getElementById("search-results"),
+  workspaceRoot: document.getElementById("workspace-root"),
+  currentPath: document.getElementById("current-path"),
+  dirtyBadge: document.getElementById("dirty-badge"),
+  emptyState: document.getElementById("empty-state"),
+  codePane: document.getElementById("code-pane"),
+  rulesPane: document.getElementById("rules-pane"),
+  previewPane: document.getElementById("preview-pane"),
+  editor: document.getElementById("code-editor"),
+  lineNumbers: document.getElementById("line-numbers"),
+  statusValidation: document.getElementById("status-validation"),
+  statusCursor: document.getElementById("status-cursor"),
+  ruleFilter: document.getElementById("rule-filter"),
+  ruleNewInput: document.getElementById("rule-new-input"),
+  rulesSummary: document.getElementById("rules-summary"),
+  rulesTbody: document.getElementById("rules-tbody"),
+  mdPreview: document.getElementById("md-preview"),
+  gitBadge: document.getElementById("git-badge"),
+  gitModal: document.getElementById("git-modal"),
+  gitInfo: document.getElementById("git-info"),
+  gitMessage: document.getElementById("git-message"),
+  gitPullFirst: document.getElementById("git-pull-first"),
+  gitLog: document.getElementById("git-log"),
+};
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function setStatus(msg, level = "ok") {
+  els.statusValidation.textContent = msg;
+  els.statusValidation.className = `status-msg ${level}`;
+}
+
+function isDirty() {
+  return Boolean(state.currentPath) && els.editor.value !== state.savedContent;
+}
+
+function updateDirtyBadge() {
+  els.dirtyBadge.classList.toggle("hidden", !isDirty());
+}
+
+function updateLineNumbers() {
+  const count = els.editor.value.split("\n").length || 1;
+  let lines = "";
+  for (let i = 1; i <= count; i += 1) {
+    lines += `${i}\n`;
+  }
+  els.lineNumbers.textContent = lines;
+}
+
+function updateCursorPos() {
+  const pos = els.editor.selectionStart || 0;
+  const before = els.editor.value.slice(0, pos).split("\n");
+  els.statusCursor.textContent = `行 ${before.length}, 列 ${before[before.length - 1].length + 1}`;
+}
+
+function renderTreeNodes(nodes, depth = 0) {
+  const frag = document.createDocumentFragment();
+  for (const node of nodes) {
+    const row = document.createElement("div");
+    row.className = "tree-item" + (node.path === state.currentPath ? " active" : "");
+    row.style.paddingLeft = `${8 + depth * 14}px`;
+
+    const label = document.createElement("span");
+    label.className = "tree-label";
+    const icon = node.type === "dir" ? (state.expandedDirs.has(node.path) ? "▾" : "▸") : "📄";
+    label.textContent = `${icon} ${node.name}`;
+    row.appendChild(label);
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "tree-del";
+    delBtn.textContent = "✕";
+    delBtn.title = "删除";
+    delBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!confirm(`确定删除 ${node.path} 吗？`)) return;
+      try {
+        await api(`/api/file?path=${encodeURIComponent(node.path)}`, { method: "DELETE" });
+        if (state.currentPath === node.path) {
+          state.currentPath = "";
+          state.savedContent = "";
+          els.editor.value = "";
+          els.currentPath.textContent = "未选择文件";
+          showPane("empty");
+        }
+        await refreshFiles();
+        await refreshGitStatus();
+        setStatus(`已删除 ${node.path}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    });
+    row.appendChild(delBtn);
+
+    row.addEventListener("click", () => {
+      if (node.type === "dir") {
+        if (state.expandedDirs.has(node.path)) state.expandedDirs.delete(node.path);
+        else state.expandedDirs.add(node.path);
+        renderTree();
+      } else {
+        openFile(node.path);
+      }
+    });
+
+    frag.appendChild(row);
+    if (node.type === "dir" && state.expandedDirs.has(node.path) && node.children?.length) {
+      frag.appendChild(renderTreeNodes(node.children, depth + 1));
+    }
+  }
+  return frag;
+}
+
+function renderTree() {
+  els.fileTree.innerHTML = "";
+  if (!state.tree.length) {
+    els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">目录为空，点击右上角「+ 文件」开始</div>';
+    return;
+  }
+  els.fileTree.appendChild(renderTreeNodes(state.tree));
+}
+
+async function refreshFiles() {
+  const data = await api("/api/files");
+  state.tree = data.tree || [];
+  els.workspaceRoot.textContent = data.root;
+  els.workspaceRoot.title = data.root;
+  renderTree();
+}
+
+async function refreshGitStatus() {
+  try {
+    const git = await api("/api/git/status");
+    if (!git.is_repo) {
+      els.gitBadge.textContent = "";
+      return git;
+    }
+    els.gitBadge.textContent = git.dirty ? `(${git.changes.length})` : "";
+    return git;
+  } catch {
+    return { is_repo: false };
+  }
+}
+
+function showPane(mode) {
+  els.emptyState.classList.toggle("hidden", mode !== "empty");
+  els.codePane.classList.toggle("hidden", mode !== "code");
+  els.rulesPane.classList.toggle("hidden", mode !== "rules");
+  els.previewPane.classList.toggle("hidden", mode !== "preview");
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === mode);
+  });
+}
+
+function applyValidation(v) {
+  if (!v) return;
+  if (!v.valid) setStatus(v.message, "err");
+  else if (v.warning) setStatus(v.message, "warn");
+  else setStatus(v.message, "ok");
+}
+
+async function openFile(path, targetLine = null) {
+  if (isDirty() && !confirm("当前文件有未保存修改，确定切换吗？")) return;
+  try {
+    const data = await api(`/api/file?path=${encodeURIComponent(path)}`);
+    state.currentPath = data.path;
+    state.savedContent = data.content;
+    els.currentPath.textContent = data.path;
+    els.editor.value = data.content;
+    updateLineNumbers();
+    updateDirtyBadge();
+    renderTree();
+    applyValidation(data.validation);
+    switchMode(state.mode);
+    if (targetLine && state.mode === "code") {
+      jumpToLine(targetLine);
+    }
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+}
+
+function jumpToLine(lineNum) {
+  const lines = els.editor.value.split("\n");
+  let offset = 0;
+  for (let i = 0; i < Math.min(lineNum - 1, lines.length); i += 1) {
+    offset += lines[i].length + 1;
+  }
+  els.editor.focus();
+  els.editor.setSelectionRange(offset, offset);
+  updateCursorPos();
+}
+
+async function saveCurrentFile() {
+  if (!state.currentPath) return;
+  try {
+    const data = await api("/api/file", {
+      method: "POST",
+      body: JSON.stringify({ path: state.currentPath, content: els.editor.value }),
+    });
+    state.savedContent = els.editor.value;
+    updateDirtyBadge();
+    applyValidation(data.validation);
+    await refreshGitStatus();
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+}
+
+async function validateCurrent() {
+  if (!state.currentPath) return;
+  try {
+    const v = await api("/api/validate", {
+      method: "POST",
+      body: JSON.stringify({ path: state.currentPath, content: els.editor.value }),
+    });
+    applyValidation(v);
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+}
+
+async function formatCurrent() {
+  if (!state.currentPath) return;
+  try {
+    const data = await api("/api/format", {
+      method: "POST",
+      body: JSON.stringify({ path: state.currentPath, content: els.editor.value }),
+    });
+    els.editor.value = data.content;
+    updateLineNumbers();
+    updateDirtyBadge();
+    applyValidation(data.validation);
+    if (state.mode === "rules") await renderRulesTable();
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+}
+
+async function renderRulesTable() {
+  if (!state.currentPath) return;
+  const analysis = await api("/api/rules/analyze", {
+    method: "POST",
+    body: JSON.stringify({ content: els.editor.value }),
+  });
+  els.rulesSummary.textContent = `有效规则 ${analysis.active_count} 条 · 注释 ${analysis.comment_count} 条 · 重复 ${analysis.duplicate_count} 条`;
+
+  const filter = els.ruleFilter.value.trim().toLowerCase();
+  const lines = els.editor.value.split("\n");
+  els.rulesTbody.innerHTML = "";
+
+  for (const item of analysis.entries) {
+    if (item.kind === "empty") continue;
+    if (filter && !item.raw.toLowerCase().includes(filter)) continue;
+
+    const tr = document.createElement("tr");
+    const tdLine = document.createElement("td");
+    tdLine.textContent = String(item.line);
+
+    const tdState = document.createElement("td");
+    const pill = document.createElement("span");
+    if (item.kind === "comment") {
+      pill.className = "pill pill-muted";
+      pill.textContent = "注释";
+    } else if (item.duplicate) {
+      pill.className = "pill pill-dup";
+      pill.textContent = `重复#${item.first_line}`;
+    } else {
+      pill.className = "pill pill-ok";
+      pill.textContent = "有效";
+    }
+    tdState.appendChild(pill);
+
+    const tdContent = document.createElement("td");
+    const input = document.createElement("input");
+    input.className = "rule-input";
+    input.value = item.raw;
+    input.addEventListener("change", () => {
+      lines[item.line - 1] = input.value;
+      els.editor.value = lines.join("\n");
+      updateLineNumbers();
+      updateDirtyBadge();
+      renderRulesTable();
+    });
+    tdContent.appendChild(input);
+
+    const tdOps = document.createElement("td");
+    tdOps.style.display = "flex";
+    tdOps.style.gap = "6px";
+
+    const btnToggle = document.createElement("button");
+    btnToggle.className = "btn";
+    btnToggle.textContent = item.kind === "comment" ? "启用" : "禁用";
+    btnToggle.addEventListener("click", () => {
+      const cur = lines[item.line - 1];
+      const trimmed = cur.trimStart();
+      if (trimmed.startsWith("#")) {
+        lines[item.line - 1] = trimmed.replace(/^#\s?/, "");
+      } else {
+        lines[item.line - 1] = `# ${cur}`;
+      }
+      els.editor.value = lines.join("\n");
+      updateLineNumbers();
+      updateDirtyBadge();
+      renderRulesTable();
+    });
+
+    const btnDel = document.createElement("button");
+    btnDel.className = "btn btn-danger";
+    btnDel.textContent = "删除";
+    btnDel.addEventListener("click", () => {
+      lines.splice(item.line - 1, 1);
+      els.editor.value = lines.join("\n");
+      updateLineNumbers();
+      updateDirtyBadge();
+      renderRulesTable();
+    });
+
+    tdOps.appendChild(btnToggle);
+    tdOps.appendChild(btnDel);
+
+    tr.appendChild(tdLine);
+    tr.appendChild(tdState);
+    tr.appendChild(tdContent);
+    tr.appendChild(tdOps);
+    els.rulesTbody.appendChild(tr);
+  }
+}
+
+function renderMarkdownPreview(text) {
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  let html = esc(text);
+  html = html.replace(/```([\s\S]*?)```/g, (_, code) => `<pre><code>${code.trim()}</code></pre>`);
+  html = html.replace(/^### (.*)$/gm, "<h3>$1</h3>");
+  html = html.replace(/^## (.*)$/gm, "<h2>$1</h2>");
+  html = html.replace(/^# (.*)$/gm, "<h1>$1</h1>");
+  html = html.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+  html = html.replace(/^- (.*)$/gm, "<li>$1</li>");
+  html = html.replace(/\n{2,}/g, "</p><p>");
+  els.mdPreview.innerHTML = `<p>${html}</p>`;
+}
+
+async function switchMode(mode) {
+  state.mode = mode;
+  if (!state.currentPath) {
+    showPane("empty");
+    return;
+  }
+  showPane(mode);
+  if (mode === "rules") await renderRulesTable();
+  if (mode === "preview") renderMarkdownPreview(els.editor.value);
+}
+
+// Event bindings
+els.editor.addEventListener("input", () => {
+  updateLineNumbers();
+  updateDirtyBadge();
+  updateCursorPos();
+});
+els.editor.addEventListener("click", updateCursorPos);
+els.editor.addEventListener("keyup", updateCursorPos);
+els.editor.addEventListener("scroll", () => {
+  els.lineNumbers.scrollTop = els.editor.scrollTop;
+});
+els.editor.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const start = els.editor.selectionStart;
+    const end = els.editor.selectionEnd;
+    els.editor.value = els.editor.value.slice(0, start) + "  " + els.editor.value.slice(end);
+    els.editor.selectionStart = els.editor.selectionEnd = start + 2;
+    updateLineNumbers();
+    updateDirtyBadge();
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    saveCurrentFile();
+  }
+});
+
+document.querySelectorAll(".mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchMode(btn.dataset.mode));
+});
+
+document.getElementById("btn-save").addEventListener("click", saveCurrentFile);
+document.getElementById("btn-validate").addEventListener("click", validateCurrent);
+document.getElementById("btn-format").addEventListener("click", formatCurrent);
+document.getElementById("btn-refresh").addEventListener("click", () => {
+  refreshFiles();
+  refreshGitStatus();
+});
+
+document.getElementById("btn-new-file").addEventListener("click", async () => {
+  const path = prompt("输入新文件相对路径（例如 rules/jeans-direct.list 或 config.yaml）：");
+  if (!path) return;
+  try {
+    await api("/api/file", { method: "POST", body: JSON.stringify({ path: path.trim(), content: "" }) });
+    await refreshFiles();
+    await openFile(path.trim());
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
+
+document.getElementById("btn-new-dir").addEventListener("click", async () => {
+  const path = prompt("输入新目录相对路径（例如 rules）：");
+  if (!path) return;
+  try {
+    await api("/api/mkdir", { method: "POST", body: JSON.stringify({ path: path.trim() }) });
+    state.expandedDirs.add(path.trim());
+    await refreshFiles();
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
+
+els.searchInput.addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter") return;
+  const q = els.searchInput.value.trim();
+  if (!q) {
+    els.searchResults.classList.add("hidden");
+    return;
+  }
+  try {
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    els.searchResults.innerHTML = "";
+    els.searchResults.classList.remove("hidden");
+    if (!data.results.length) {
+      els.searchResults.innerHTML = '<div class="muted" style="padding:8px;">无匹配内容</div>';
+      return;
+    }
+    for (const hit of data.results) {
+      const div = document.createElement("div");
+      div.className = "search-hit";
+      div.innerHTML = `<div class="search-hit-path">${hit.path}:${hit.line}</div><div class="muted">${hit.text.replace(/</g, "&lt;")}</div>`;
+      div.addEventListener("click", () => {
+        state.mode = "code";
+        openFile(hit.path, hit.line);
+      });
+      els.searchResults.appendChild(div);
+    }
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
+
+els.ruleFilter.addEventListener("input", renderRulesTable);
+document.getElementById("btn-rule-add").addEventListener("click", () => {
+  const val = els.ruleNewInput.value.trim();
+  if (!val || !state.currentPath) return;
+  const base = els.editor.value.replace(/\n*$/, "");
+  els.editor.value = (base ? base + "\n" : "") + val + "\n";
+  els.ruleNewInput.value = "";
+  updateLineNumbers();
+  updateDirtyBadge();
+  renderRulesTable();
+});
+
+async function runDedup(sort) {
+  if (!state.currentPath) return;
+  const data = await api("/api/rules/dedup", {
+    method: "POST",
+    body: JSON.stringify({ content: els.editor.value, sort }),
+  });
+  els.editor.value = data.content;
+  updateLineNumbers();
+  updateDirtyBadge();
+  await renderRulesTable();
+  setStatus(`已移除 ${data.removed} 条重复规则`, "ok");
+}
+document.getElementById("btn-rule-dedup").addEventListener("click", () => runDedup(false));
+document.getElementById("btn-rule-dedup-sort").addEventListener("click", () => runDedup(true));
+
+document.getElementById("btn-theme").addEventListener("click", () => {
+  document.body.classList.toggle("light");
+  localStorage.setItem("editor-theme", document.body.classList.contains("light") ? "light" : "dark");
+});
+if (localStorage.getItem("editor-theme") === "light") document.body.classList.add("light");
+
+// Git modal
+document.getElementById("btn-git").addEventListener("click", async () => {
+  const git = await refreshGitStatus();
+  els.gitLog.classList.add("hidden");
+  if (!git.is_repo) {
+    els.gitInfo.textContent = git.message || "未检测到 Git 仓库";
+  } else {
+    const list = git.changes.length ? git.changes.join("\n") : "工作区干净，无未提交改动";
+    els.gitInfo.textContent = `分支: ${git.branch}\n远端: ${git.has_remote ? "已配置" : "未配置"}\n\n${list}`;
+  }
+  els.gitModal.classList.remove("hidden");
+});
+document.getElementById("btn-git-close").addEventListener("click", () => els.gitModal.classList.add("hidden"));
+
+async function doGitSync(push) {
+  try {
+    const res = await api("/api/git/sync", {
+      method: "POST",
+      body: JSON.stringify({
+        message: els.gitMessage.value.trim(),
+        push,
+        pull_first: els.gitPullFirst.checked,
+      }),
+    });
+    els.gitLog.textContent = (res.logs || []).join("\n");
+    els.gitLog.classList.remove("hidden");
+    await refreshGitStatus();
+    setStatus("Git 同步完成", "ok");
+  } catch (err) {
+    els.gitLog.textContent = err.message;
+    els.gitLog.classList.remove("hidden");
+    setStatus(err.message, "err");
+  }
+}
+document.getElementById("btn-git-commit").addEventListener("click", () => doGitSync(false));
+document.getElementById("btn-git-push").addEventListener("click", () => doGitSync(true));
+
+// Init
+refreshFiles();
+refreshGitStatus();

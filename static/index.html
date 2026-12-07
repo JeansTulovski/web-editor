@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Local Web Editor</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>Config &amp; Rule Editor</span>
+        </div>
+        <div class="sidebar-actions">
+          <button id="btn-new-file" class="icon-btn" title="新建文件">+ 文件</button>
+          <button id="btn-new-dir" class="icon-btn" title="新建目录">+ 目录</button>
+          <button id="btn-refresh" class="icon-btn" title="刷新目录">↻</button>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <input id="global-search" type="text" placeholder="全局搜索文件内容（回车）...">
+      </div>
+
+      <div id="search-results" class="search-results hidden"></div>
+      <div id="file-tree" class="file-tree"></div>
+
+      <div class="sidebar-footer">
+        <span id="workspace-root" class="muted" title="">/data</span>
+        <button id="btn-theme" class="icon-btn" title="切换深浅色主题">◐</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="file-info">
+          <span id="current-path" class="current-path">未选择文件</span>
+          <span id="dirty-badge" class="dirty-badge hidden">未保存</span>
+        </div>
+        <div class="toolbar">
+          <div class="mode-switch" id="mode-switch">
+            <button class="mode-btn active" data-mode="code">代码</button>
+            <button class="mode-btn" data-mode="rules">规则视图</button>
+            <button class="mode-btn" data-mode="preview">MD 预览</button>
+          </div>
+          <button id="btn-validate" class="btn">校验</button>
+          <button id="btn-format" class="btn">格式化</button>
+          <button id="btn-save" class="btn btn-primary">保存</button>
+          <button id="btn-git" class="btn">Git <span id="git-badge" class="git-badge"></span></button>
+        </div>
+      </header>
+
+      <section id="empty-state" class="empty-state">
+        <h2>选择左侧文件开始编辑</h2>
+        <p>支持 YAML、JSON、Markdown、代理规则列表（.list / .rules / .txt）等文本配置，内置语法校验、规则去重与 Git 一键同步。</p>
+      </section>
+
+      <section id="code-pane" class="editor-pane hidden">
+        <div class="code-wrapper">
+          <pre id="line-numbers" class="line-numbers" aria-hidden="true">1</pre>
+          <textarea id="code-editor" class="code-editor" spellcheck="false"></textarea>
+        </div>
+      </section>
+
+      <section id="rules-pane" class="rules-pane hidden">
+        <div class="rules-toolbar">
+          <input id="rule-filter" type="text" placeholder="筛选规则或注释...">
+          <input id="rule-new-input" type="text" placeholder="新增规则，例如 DOMAIN-SUFFIX,example.com">
+          <button id="btn-rule-add" class="btn btn-primary">添加规则</button>
+          <button id="btn-rule-dedup" class="btn">去重</button>
+          <button id="btn-rule-dedup-sort" class="btn">去重并排序</button>
+        </div>
+        <div id="rules-summary" class="rules-summary"></div>
+        <div class="rules-table-wrap">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th style="width: 56px;">行号</th>
+                <th style="width: 72px;">状态</th>
+                <th>规则内容</th>
+                <th style="width: 150px;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="rules-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="preview-pane" class="preview-pane hidden">
+        <article id="md-preview" class="md-preview"></article>
+      </section>
+
+      <footer class="statusbar">
+        <span id="status-validation" class="status-msg">就绪</span>
+        <span id="status-cursor" class="muted">行 1, 列 1</span>
+      </footer>
+    </main>
+  </div>
+
+  <div id="git-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Git 同步</h3>
+        <button id="btn-git-close" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="git-info" class="git-info"></div>
+        <label class="field-label" for="git-message">Commit 信息</label>
+        <input id="git-message" type="text" placeholder="chore: update rules &amp; config">
+        <label class="checkbox-row">
+          <input id="git-pull-first" type="checkbox">
+          <span>提交前先执行 git pull --rebase</span>
+        </label>
+        <div id="git-log" class="git-log hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-git-commit" class="btn">仅本地提交</button>
+        <button id="btn-git-push" class="btn btn-primary">提交并推送</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

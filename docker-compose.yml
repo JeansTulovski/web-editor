@@ -1,0 +1,18 @@
+services:
+  web-editor:
+    build: .
+    container_name: web-editor
+    restart: unless-stopped
+    ports:
+      - "18090:8080"
+    environment:
+      - TZ=Asia/Shanghai
+      - DATA_DIR=/data
+      # 如需局域网访问鉴权，取消下面注释并设置密码（用户名任意，密码为此值）
+      # - EDITOR_PASSWORD=your_strong_password
+    volumes:
+      # 将这里替换为你想编辑的本地配置/规则目录
+      - ./workspace:/data
+      # 如需容器内直接执行 Git 提交推送，可挂载宿主机 SSH 密钥或 .gitconfig
+      # - ~/.ssh:/root/.ssh:ro
+      # - ~/.gitconfig:/root/.gitconfig:ro
