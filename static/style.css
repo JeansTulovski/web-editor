@@ -226,8 +226,22 @@ body.light .btn-system.has-update { color: #b45309; }
 .empty-state p { max-width: 460px; line-height: 1.6; font-size: 13px; }
 
 .editor-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-.code-wrapper { flex: 1; display: flex; overflow: hidden; background: var(--bg); }
+.code-wrapper {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  position: relative;
+  background: var(--bg);
+}
 .line-numbers {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  min-height: 100%;
   margin: 0;
   padding: 14px 10px;
   min-width: 48px;
@@ -240,11 +254,9 @@ body.light .btn-system.has-update { color: #b45309; }
   border-right: 1px solid var(--border);
   overflow: hidden;
   user-select: none;
-  contain: layout style paint;
 }
 .ln-inner, .hl-inner {
   box-sizing: border-box;
-  will-change: transform;
 }
 .hl-inner {
   min-width: 100%;
@@ -253,24 +265,30 @@ body.light .btn-system.has-update { color: #b45309; }
 .ln { display: block; height: var(--editor-line-height); line-height: var(--editor-line-height); padding: 0 2px; border-radius: 3px; }
 .ln-err { color: var(--err); background: var(--hl-err-bg); font-weight: 600; }
 .ln-warn { color: var(--warn); background: var(--hl-warn-bg); font-weight: 600; }
-.code-stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--bg); }
+.code-stage {
+  position: relative;
+  flex: 1 0 auto;
+  min-width: 0;
+  min-height: 100%;
+  box-sizing: border-box;
+  background: var(--bg);
+}
 .code-highlight, .code-editor {
   position: absolute;
   inset: 0;
   margin: 0;
   padding: 14px;
+  box-sizing: border-box;
   font-family: var(--mono);
   font-size: var(--editor-font-size);
   line-height: var(--editor-line-height);
   tab-size: 2;
   white-space: pre;
-  overflow: auto;
+  overflow: hidden;
 }
 .code-highlight {
   pointer-events: none;
   color: var(--text);
-  overflow: hidden;
-  contain: layout style paint;
   z-index: 1;
 }
 .code-editor {

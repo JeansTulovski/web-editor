@@ -12,6 +12,7 @@ const state = {
   expandedDirs: new Set(),
   diagnostics: new Map(),
   editorLines: [""],
+  maxLineCols: 0,
   virtualRange: { start: -1, end: -1 },
   rulesRenderLimit: 300,
   rulesCache: { content: null, analysis: null },
@@ -36,6 +37,8 @@ const els = {
   dirtyBadge: document.getElementById("dirty-badge"),
   emptyState: document.getElementById("empty-state"),
   codePane: document.getElementById("code-pane"),
+  codeWrapper: document.querySelector(".code-wrapper"),
+  codeStage: document.querySelector(".code-stage"),
   rulesPane: document.getElementById("rules-pane"),
   previewPane: document.getElementById("preview-pane"),
   editor: document.getElementById("code-editor"),
@@ -139,6 +142,18 @@ function updateDirtyBadge() {
 function syncEditorLines() {
   state.editorLines = els.editor.value.split("\n");
   if (!state.editorLines.length) state.editorLines = [""];
+  let maxCols = 0;
+  const lines = state.editorLines;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.length * 2 <= maxCols) continue;
+    let cols = 0;
+    for (let j = 0; j < line.length; j += 1) {
+      cols += line.charCodeAt(j) > 127 ? 2 : 1;
+    }
+    if (cols > maxCols) maxCols = cols;
+  }
+  state.maxLineCols = maxCols;
 }
 
 let virtualRaf = 0;
@@ -156,34 +171,37 @@ function ensureVirtualLayers() {
   }
 }
 
-function updateVirtualTransform() {
-  ensureVirtualLayers();
-  const scrollTop = els.editor.scrollTop || 0;
-  const scrollLeft = els.editor.scrollLeft || 0;
+function syncVirtualContainerSize() {
+  const total = state.editorLines.length || 1;
   const lh = currentLineHeight || 20;
-  const start = Math.max(0, state.virtualRange.start);
-  const offsetY = start * lh - scrollTop;
-  lnInnerEl.style.transform = `translate3d(0, ${offsetY}px, 0)`;
-  hlInnerEl.style.transform = `translate3d(${-scrollLeft}px, ${offsetY}px, 0)`;
+  const contentH = total * lh + 28;
+  els.lineNumbers.style.height = `${contentH}px`;
+  if (els.codeStage) {
+    els.codeStage.style.height = `${contentH}px`;
+    const minW = Math.ceil((state.maxLineCols || 0) * currentFontSize * 0.62) + 64;
+    const availW = Math.max(0, (els.codeWrapper ? els.codeWrapper.clientWidth : 0) - (els.lineNumbers.offsetWidth || 48));
+    els.codeStage.style.minWidth = minW > availW ? `${minW}px` : "";
+  }
 }
 
 function renderVirtualEditor(force = false) {
   ensureVirtualLayers();
+  if (force) syncVirtualContainerSize();
   const lines = state.editorLines;
   const total = lines.length || 1;
   const lh = currentLineHeight || 20;
-  const scrollTop = els.editor.scrollTop || 0;
-  const viewH = els.editor.clientHeight || 600;
+  const scroller = els.codeWrapper || els.editor;
+  const scrollTop = scroller.scrollTop || 0;
+  const viewH = scroller.clientHeight || 600;
   const visStart = Math.max(0, Math.floor(scrollTop / lh));
   const visEnd = Math.min(total, Math.ceil((scrollTop + viewH) / lh));
-  const buffer = 60;
-  const margin = 20;
+  const buffer = 80;
+  const margin = 30;
 
   if (!force && state.virtualRange.start >= 0) {
     const topOk = state.virtualRange.start === 0 || visStart >= state.virtualRange.start + margin;
     const bottomOk = state.virtualRange.end >= total || visEnd <= state.virtualRange.end - margin;
     if (topOk && bottomOk) {
-      updateVirtualTransform();
       return;
     }
   }
@@ -204,7 +222,14 @@ function renderVirtualEditor(force = false) {
   if (typeof window.renderHighlightedRange === "function") {
     hlInnerEl.innerHTML = window.renderHighlightedRange(lines, start, end, state.currentPath, state.diagnostics);
   }
-  updateVirtualTransform();
+  const offsetY = start * lh;
+  const tf = `translate3d(0, ${offsetY}px, 0)`;
+  lnInnerEl.style.transform = tf;
+  hlInnerEl.style.transform = tf;
+
+  if (els.codeStage && hlInnerEl.scrollWidth + 28 > els.codeStage.clientWidth) {
+    els.codeStage.style.minWidth = `${hlInnerEl.scrollWidth + 28}px`;
+  }
 }
 
 function syncAndRenderEditor() {
@@ -602,6 +627,10 @@ async function openFile(path, targetLine = null, hostOverride = null) {
       els.currentPath.title = data.path;
     }
     els.editor.value = data.content;
+    if (els.codeWrapper) {
+      els.codeWrapper.scrollTop = 0;
+      els.codeWrapper.scrollLeft = 0;
+    }
     updateLineNumbers();
     updateDirtyBadge();
     renderTree();
@@ -627,9 +656,10 @@ function jumpToLine(lineNum) {
     offset += lines[i].length + 1;
   }
   const lh = currentLineHeight || 20;
-  const targetScroll = Math.max(0, (clampedLine - 1) * lh - (els.editor.clientHeight || 400) / 3);
-  els.editor.scrollTop = targetScroll;
-  els.editor.focus();
+  const scroller = els.codeWrapper || els.editor;
+  const targetScroll = Math.max(0, (clampedLine - 1) * lh - (scroller.clientHeight || 400) / 3);
+  scroller.scrollTop = targetScroll;
+  els.editor.focus({ preventScroll: true });
   els.editor.setSelectionRange(offset, offset);
   renderVirtualEditor(true);
   updateCursorPos();
@@ -842,8 +872,7 @@ els.editor.addEventListener("input", () => {
 els.editor.addEventListener("click", updateCursorPos);
 els.editor.addEventListener("keyup", updateCursorPos);
 let scrollVirtualRaf = 0;
-els.editor.addEventListener("scroll", () => {
-  updateVirtualTransform();
+(els.codeWrapper || els.editor).addEventListener("scroll", () => {
   if (!scrollVirtualRaf) {
     scrollVirtualRaf = requestAnimationFrame(() => {
       scrollVirtualRaf = 0;
@@ -1640,8 +1669,9 @@ function selectFindMatch(idx, queryLen, focusEditor = false) {
   const start = findMatches[findIndex];
   const lineNo = countLineAtOffset(els.editor.value, start);
   const lh = currentLineHeight || 20;
-  els.editor.scrollTop = Math.max(0, (lineNo - 1) * lh - (els.editor.clientHeight || 400) / 3);
-  if (focusEditor) els.editor.focus();
+  const scroller = els.codeWrapper || els.editor;
+  scroller.scrollTop = Math.max(0, (lineNo - 1) * lh - (scroller.clientHeight || 400) / 3);
+  if (focusEditor) els.editor.focus({ preventScroll: true });
   els.editor.setSelectionRange(start, start + queryLen);
   renderVirtualEditor(true);
   updateCursorPos();
