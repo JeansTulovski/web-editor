@@ -1,0 +1,10 @@
+workspace/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+venv/
+tests/

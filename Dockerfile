@@ -14,7 +14,16 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY app.py /app/app.py
 COPY remote_hosts.py /app/remote_hosts.py
 COPY static /app/static
-RUN echo "${APP_COMMIT}" > /app/.app_commit
+COPY . /tmp/src
+RUN if [ "${APP_COMMIT}" != "unknown" ] && [ -n "${APP_COMMIT}" ]; then \
+        echo "${APP_COMMIT}" > /app/.app_commit; \
+    elif [ -d /tmp/src/.git ]; then \
+        git config --global --add safe.directory /tmp/src \
+        && (git -C /tmp/src rev-parse HEAD > /app/.app_commit 2>/dev/null || echo "unknown" > /app/.app_commit); \
+    else \
+        echo "unknown" > /app/.app_commit; \
+    fi \
+    && rm -rf /tmp/src
 
 ENV HOST=0.0.0.0 \
     PORT=8080 \
