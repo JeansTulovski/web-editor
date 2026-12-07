@@ -25,7 +25,7 @@ docker compose up -d --build
 ### 2. Mac / 本地直接运行
 
 ```bash
-cd /Users/jeans/Desktop/gemini/web-editor
+cd web-editor
 DATA_DIR=/你的配置目录 PORT=18090 python3 app.py
 ```
 

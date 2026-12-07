@@ -566,7 +566,7 @@ document.getElementById("btn-new-file").addEventListener("click", async () => {
     setStatus("请先选择或添加远程主机", "warn");
     return;
   }
-  const path = prompt("输入新文件相对路径（例如 rules/jeans-direct.list 或 config.yaml）：");
+  const path = prompt("输入新文件相对路径（例如 rules/direct.list 或 config.yaml）：");
   if (!path) return;
   try {
     await api("/api/file", { method: "POST", body: JSON.stringify({ host: state.currentHost, path: path.trim(), content: "" }) });
