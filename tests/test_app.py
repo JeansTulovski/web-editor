@@ -169,6 +169,55 @@ class WebEditorTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remote_hosts.pin_remote_file(data_dir, dir_host["id"], "")
 
+    def test_copy_host_inherits_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp).resolve()
+            src = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "mihomo",
+                    "host": "192.168.2.254",
+                    "username": "root",
+                    "password": "secret123",
+                    "target_type": "dir",
+                    "root_dir": "/etc/mihomo",
+                },
+            )
+            copied = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "id": "",
+                    "copy_from_id": src["id"],
+                    "name": "mihomo-cfg",
+                    "host": "192.168.2.254",
+                    "username": "root",
+                    "password": "",
+                    "target_type": "file",
+                    "root_dir": "/etc/mihomo/config.yaml",
+                },
+            )
+            self.assertNotEqual(copied["id"], src["id"])
+            self.assertEqual(copied["target_type"], "file")
+            raw_src = remote_hosts.get_host_by_id(data_dir, src["id"])
+            raw_copied = remote_hosts.get_host_by_id(data_dir, copied["id"])
+            self.assertEqual(raw_src["root_dir"], "/etc/mihomo")
+            self.assertEqual(raw_copied["password"], "secret123")
+
+            test_cfg = remote_hosts.resolve_test_host_cfg(
+                data_dir,
+                {
+                    "id": "",
+                    "copy_from_id": src["id"],
+                    "name": "mihomo-test",
+                    "host": "192.168.2.254",
+                    "username": "root",
+                    "password": "",
+                    "target_type": "file",
+                    "root_dir": "/etc/mihomo/config.yaml",
+                },
+            )
+            self.assertEqual(test_cfg["password"], "secret123")
+
 
 if __name__ == "__main__":
     unittest.main()

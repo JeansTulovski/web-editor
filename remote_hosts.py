@@ -111,7 +111,11 @@ def get_host_by_id(data_dir: Path, host_id: str) -> dict[str, Any]:
     raise ValueError("指定的远程主机不存在")
 
 
-def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
+def _normalize_host_payload(
+    payload: dict[str, Any],
+    existing: dict[str, Any] | None = None,
+    credential_source: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     name = str(payload.get("name", "")).strip()
     host = str(payload.get("host", "")).strip()
     username = str(payload.get("username", "")).strip()
@@ -144,15 +148,16 @@ def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | 
     if auth_type == "key" and not key_path:
         raise ValueError("使用私钥认证时必须填写私钥路径")
 
+    cred_base = existing or credential_source
     password = payload.get("password")
     if password is None or password == "":
-        password = existing.get("password", "") if existing else ""
+        password = cred_base.get("password", "") if cred_base else ""
     else:
         password = str(password)
 
     passphrase = payload.get("passphrase")
     if passphrase is None or passphrase == "":
-        passphrase = existing.get("passphrase", "") if existing else ""
+        passphrase = cred_base.get("passphrase", "") if cred_base else ""
     else:
         passphrase = str(passphrase)
 
@@ -194,7 +199,11 @@ def upsert_host(data_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
     req_id = str(payload.get("id", "")).strip()
     existing_idx = next((i for i, h in enumerate(hosts) if h.get("id") == req_id), None) if req_id else None
     existing = hosts[existing_idx] if existing_idx is not None else None
-    record = _normalize_host_payload(payload, existing=existing)
+    copy_from_id = str(payload.get("copy_from_id", "")).strip()
+    credential_source = None
+    if existing is None and copy_from_id:
+        credential_source = get_host_by_id(data_dir, copy_from_id)
+    record = _normalize_host_payload(payload, existing=existing, credential_source=credential_source)
     if existing_idx is not None:
         hosts[existing_idx] = record
     else:
@@ -277,7 +286,14 @@ def resolve_test_host_cfg(data_dir: Path, payload: dict[str, Any]) -> dict[str, 
             existing = get_host_by_id(data_dir, req_id)
         except ValueError:
             existing = None
-    return _normalize_host_payload(payload, existing=existing)
+    copy_from_id = str(payload.get("copy_from_id", "")).strip()
+    credential_source = None
+    if existing is None and copy_from_id:
+        try:
+            credential_source = get_host_by_id(data_dir, copy_from_id)
+        except ValueError:
+            credential_source = None
+    return _normalize_host_payload(payload, existing=existing, credential_source=credential_source)
 
 
 def resolve_remote_path(root_dir: str, rel_path: str) -> tuple[str, str]:

@@ -199,6 +199,7 @@
         <div id="hosts-list" class="hosts-list"></div>
         <div id="host-form" class="host-form">
           <input id="host-id" type="hidden">
+          <input id="host-copy-from-id" type="hidden">
           <div class="form-grid">
             <div class="form-row">
               <span class="field-label">名称</span>
@@ -257,6 +258,7 @@
           <div class="modal-footer" style="padding:10px 0 0; border-top:none;">
             <button type="button" id="btn-host-reset" class="btn">清空</button>
             <button type="button" id="btn-host-test" class="btn">测试连接</button>
+            <button type="button" id="btn-host-save-copy" class="btn hidden">另存为新主机</button>
             <button type="button" id="btn-host-save" class="btn btn-primary">保存主机</button>
           </div>
         </div>

@@ -57,6 +57,7 @@ const els = {
   hostsList: document.getElementById("hosts-list"),
   hostForm: document.getElementById("host-form"),
   hostId: document.getElementById("host-id"),
+  hostCopyFromId: document.getElementById("host-copy-from-id"),
   hostName: document.getElementById("host-name"),
   hostIp: document.getElementById("host-ip"),
   hostPort: document.getElementById("host-port"),
@@ -73,6 +74,8 @@ const els = {
   hostPassphrase: document.getElementById("host-key-cred"),
   hostIgnorePaths: document.getElementById("host-ignore-paths"),
   hostTestMsg: document.getElementById("host-test-msg"),
+  btnHostSave: document.getElementById("btn-host-save"),
+  btnHostSaveCopy: document.getElementById("btn-host-save-copy"),
   btnUpdate: document.getElementById("btn-update"),
   updateDot: document.getElementById("update-dot"),
   updateModal: document.getElementById("update-modal"),
@@ -306,14 +309,16 @@ function renderPinnedTree(fileHosts) {
     const fileName = h.root_dir.split("/").filter(Boolean).pop() || h.root_dir;
     const row = document.createElement("div");
     const isActive = state.activeFileHost === h.id && state.currentPath === fileName;
-    row.className = "tree-item" + (isActive ? " active" : "");
-    row.style.paddingLeft = "8px";
+    row.className = "tree-item pinned-item" + (isActive ? " active" : "");
     row.title = `${h.username}@${h.host}:${h.root_dir}`;
+
+    const top = document.createElement("div");
+    top.className = "pinned-item-top";
 
     const label = document.createElement("span");
     label.className = "tree-label";
     label.textContent = `📄 ${h.name}`;
-    row.appendChild(label);
+    top.appendChild(label);
 
     const ops = document.createElement("span");
     ops.className = "tree-ops";
@@ -326,7 +331,7 @@ function renderPinnedTree(fileHosts) {
     const unpinBtn = document.createElement("button");
     unpinBtn.className = "tree-unpin";
     unpinBtn.textContent = "✕";
-    unpinBtn.title = "移除快捷文件（不删除远程文件）";
+    unpinBtn.title = "移除快捷文件（仅删除配置，不删除远程文件）";
     unpinBtn.addEventListener("click", async (e) => {
       e.stopPropagation();
       try {
@@ -339,7 +344,13 @@ function renderPinnedTree(fileHosts) {
       }
     });
     ops.appendChild(unpinBtn);
-    row.appendChild(ops);
+    top.appendChild(ops);
+    row.appendChild(top);
+
+    const pathEl = document.createElement("div");
+    pathEl.className = "pinned-item-path";
+    pathEl.textContent = h.root_dir;
+    row.appendChild(pathEl);
 
     row.addEventListener("click", () => openFile(fileName, null, h.id));
     frag.appendChild(row);
@@ -525,7 +536,7 @@ async function openFile(path, targetLine = null, hostOverride = null) {
     state.rulesRenderLimit = 300;
     const hostObj = state.hosts.find((h) => h.id === targetHost);
     if (hostObj && hostObj.target_type === "file") {
-      els.currentPath.textContent = `${hostObj.name} · ${data.path}`;
+      els.currentPath.textContent = `${hostObj.name} (${hostObj.root_dir})`;
       els.currentPath.title = `${hostObj.username}@${hostObj.host}:${hostObj.root_dir}`;
     } else {
       els.currentPath.textContent = data.path;
@@ -1121,6 +1132,7 @@ function toggleHostTargetFields() {
 
 function resetHostForm() {
   els.hostId.value = "";
+  if (els.hostCopyFromId) els.hostCopyFromId.value = "";
   els.hostName.value = "";
   els.hostIp.value = "";
   els.hostPort.value = "22";
@@ -1133,14 +1145,51 @@ function resetHostForm() {
   els.hostPassphrase.value = "";
   els.hostIgnorePaths.value = "";
   els.hostTestMsg.classList.add("hidden");
+  if (els.btnHostSave) els.btnHostSave.textContent = "保存主机";
+  if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.add("hidden");
   toggleHostAuthFields();
   toggleHostTargetFields();
 }
 
-function collectHostPayload() {
+function fillHostFormFromRecord(h, asCopy = false) {
+  els.hostId.value = asCopy ? "" : h.id;
+  if (els.hostCopyFromId) els.hostCopyFromId.value = asCopy ? h.id : "";
+  els.hostName.value = asCopy ? `${h.name} - 副本` : h.name;
+  els.hostIp.value = h.host;
+  els.hostPort.value = String(h.port);
+  els.hostUser.value = h.username;
+  els.hostAuthType.value = h.auth_type || "password";
+  if (els.hostTargetType) els.hostTargetType.value = h.target_type === "file" ? "file" : "dir";
+  els.hostRootDir.value = h.root_dir || "/";
+  els.hostPassword.value = "";
+  els.hostKeyPath.value = h.key_path || "";
+  els.hostPassphrase.value = "";
+  els.hostIgnorePaths.value = (h.ignore_paths || []).join(", ");
+  if (asCopy) {
+    els.hostTestMsg.textContent = `正在基于「${h.name}」复制，留空凭据将自动继承原值`;
+    els.hostTestMsg.style.color = "var(--muted)";
+    els.hostTestMsg.classList.remove("hidden");
+    if (els.btnHostSave) els.btnHostSave.textContent = "保存为新主机";
+    if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.add("hidden");
+  } else {
+    els.hostTestMsg.classList.add("hidden");
+    if (els.btnHostSave) els.btnHostSave.textContent = "保存主机";
+    if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.remove("hidden");
+  }
+  toggleHostAuthFields();
+  toggleHostTargetFields();
+}
+
+function collectHostPayload(overrides = {}) {
   const targetType = els.hostTargetType ? els.hostTargetType.value : "dir";
   return {
-    id: els.hostId.value.trim(),
+    id: overrides.id !== undefined ? overrides.id : els.hostId.value.trim(),
+    copy_from_id:
+      overrides.copy_from_id !== undefined
+        ? overrides.copy_from_id
+        : els.hostCopyFromId
+        ? els.hostCopyFromId.value.trim()
+        : "",
     name: els.hostName.value.trim(),
     host: els.hostIp.value.trim(),
     port: Number(els.hostPort.value || 22),
@@ -1177,30 +1226,25 @@ function renderHostsModalList() {
     btnEdit.type = "button";
     btnEdit.className = "btn";
     btnEdit.textContent = "编辑";
-    btnEdit.addEventListener("click", () => {
-      els.hostId.value = h.id;
-      els.hostName.value = h.name;
-      els.hostIp.value = h.host;
-      els.hostPort.value = String(h.port);
-      els.hostUser.value = h.username;
-      els.hostAuthType.value = h.auth_type || "password";
-      if (els.hostTargetType) els.hostTargetType.value = h.target_type === "file" ? "file" : "dir";
-      els.hostRootDir.value = h.root_dir || "/";
-      els.hostPassword.value = "";
-      els.hostKeyPath.value = h.key_path || "";
-      els.hostPassphrase.value = "";
-      els.hostIgnorePaths.value = (h.ignore_paths || []).join(", ");
-      els.hostTestMsg.classList.add("hidden");
-      toggleHostAuthFields();
-      toggleHostTargetFields();
-    });
+    btnEdit.addEventListener("click", () => fillHostFormFromRecord(h, false));
+
+    const btnCopy = document.createElement("button");
+    btnCopy.type = "button";
+    btnCopy.className = "btn";
+    btnCopy.textContent = "复制";
+    btnCopy.title = "复制为新主机/快捷文件（保留原条）";
+    btnCopy.addEventListener("click", () => fillHostFormFromRecord(h, true));
 
     const btnDel = document.createElement("button");
     btnDel.type = "button";
     btnDel.className = "btn btn-danger";
     btnDel.textContent = "删除";
     btnDel.addEventListener("click", async () => {
-      if (!confirm(`确定删除远程主机「${h.name}」吗？`)) return;
+      const msg =
+        h.target_type === "file"
+          ? `确定移除快捷文件「${h.name}」吗？（仅删除配置，不删除远程文件）`
+          : `确定删除远程主机「${h.name}」吗？（仅删除配置，不删除远程文件）`;
+      if (!confirm(msg)) return;
       try {
         await api(`/api/hosts?id=${encodeURIComponent(h.id)}`, { method: "DELETE" });
         if (state.activeFileHost === h.id || state.currentHost === h.id) {
@@ -1226,6 +1270,7 @@ function renderHostsModalList() {
     });
 
     ops.appendChild(btnEdit);
+    ops.appendChild(btnCopy);
     ops.appendChild(btnDel);
     row.appendChild(info);
     row.appendChild(ops);
@@ -1307,6 +1352,26 @@ document.getElementById("btn-host-save").addEventListener("click", async () => {
     setStatus(err.message, "err");
   }
 });
+
+if (els.btnHostSaveCopy) {
+  els.btnHostSaveCopy.addEventListener("click", async () => {
+    const sourceId = els.hostId.value.trim();
+    if (!sourceId) return;
+    try {
+      const res = await api("/api/hosts", {
+        method: "POST",
+        body: JSON.stringify(collectHostPayload({ id: "", copy_from_id: sourceId })),
+      });
+      await refreshHosts();
+      await refreshFiles();
+      renderHostsModalList();
+      resetHostForm();
+      setStatus(`已另存为新主机 ${res.host.name}`, "ok");
+    } catch (err) {
+      setStatus(err.message, "err");
+    }
+  });
+}
 
 // Version update checker
 async function checkAppUpdate(force = false) {

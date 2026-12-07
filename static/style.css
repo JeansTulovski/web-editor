@@ -136,6 +136,10 @@ html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystem
 .tree-unpin:hover { color: var(--err); }
 .tree-sub { font-size: 11px; color: var(--muted); flex-shrink: 0; }
 .tree-item.active .tree-sub { color: inherit; opacity: 0.8; }
+.tree-item.pinned-item { flex-direction: column; align-items: stretch; gap: 2px; padding: 6px 8px; }
+.pinned-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.pinned-item-path { font-size: 11px; color: var(--muted); font-family: var(--mono); word-break: break-all; line-height: 1.35; padding-left: 18px; }
+.tree-item.active .pinned-item-path { color: inherit; opacity: 0.85; }
 .tree-del { opacity: 0; border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0 4px; }
 .tree-item:hover .tree-del { opacity: 1; }
 .tree-del:hover { color: var(--err); }
