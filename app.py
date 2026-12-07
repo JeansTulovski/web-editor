@@ -61,6 +61,8 @@ IGNORE_NAMES = {
     ".venv",
     "venv",
     ".history",
+    "@eaDir",
+    "#recycle",
     remote_hosts.HOSTS_FILE_NAME,
 }
 HISTORY_DIR_NAME = ".history"
@@ -767,6 +769,13 @@ class EditorHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/hosts/test":
                 cfg = remote_hosts.resolve_test_host_cfg(root, body)
                 self._send_json(HTTPStatus.OK, remote_hosts.test_remote_host(cfg))
+                return
+
+            if parsed.path == "/api/hosts/ignore":
+                host_id = str(body.get("host") or body.get("host_id") or "").strip()
+                rel = str(body.get("path", "")).strip()
+                updated = remote_hosts.add_host_ignore_path(root, host_id, rel)
+                self._send_json(HTTPStatus.OK, {"ok": True, "host": updated})
                 return
 
             if parsed.path == "/api/file":

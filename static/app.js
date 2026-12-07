@@ -59,6 +59,7 @@ const els = {
   hostKeyFields: document.getElementById("host-key-fields"),
   hostKeyPath: document.getElementById("host-key-path"),
   hostPassphrase: document.getElementById("host-passphrase"),
+  hostIgnorePaths: document.getElementById("host-ignore-paths"),
   hostTestMsg: document.getElementById("host-test-msg"),
 };
 
@@ -142,6 +143,31 @@ function renderTreeNodes(nodes, depth = 0) {
     label.textContent = `${icon} ${node.name}`;
     row.appendChild(label);
 
+    const ops = document.createElement("span");
+    ops.className = "tree-ops";
+
+    if (node.type === "dir" && state.currentHost !== "local") {
+      const hideBtn = document.createElement("button");
+      hideBtn.className = "tree-hide";
+      hideBtn.textContent = "隐藏";
+      hideBtn.title = "仅在目录树中隐藏，不删除远程文件";
+      hideBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          await api("/api/hosts/ignore", {
+            method: "POST",
+            body: JSON.stringify({ host: state.currentHost, path: node.path }),
+          });
+          await refreshHosts();
+          await refreshFiles();
+          setStatus(`已隐藏目录 ${node.path}（可在主机设置中恢复显示）`, "ok");
+        } catch (err) {
+          setStatus(err.message, "err");
+        }
+      });
+      ops.appendChild(hideBtn);
+    }
+
     const delBtn = document.createElement("button");
     delBtn.className = "tree-del";
     delBtn.textContent = "✕";
@@ -168,7 +194,8 @@ function renderTreeNodes(nodes, depth = 0) {
         setStatus(err.message, "err");
       }
     });
-    row.appendChild(delBtn);
+    ops.appendChild(delBtn);
+    row.appendChild(ops);
 
     row.addEventListener("click", () => {
       if (node.type === "dir") {
@@ -823,6 +850,7 @@ function collectHostPayload() {
     key_path: els.hostKeyPath.value.trim(),
     passphrase: els.hostPassphrase.value,
     root_dir: els.hostRootDir.value.trim() || "/",
+    ignore_paths: els.hostIgnorePaths.value.trim(),
   };
 }
 
@@ -857,6 +885,7 @@ function renderHostsModalList() {
       els.hostPassword.value = "";
       els.hostKeyPath.value = h.key_path || "";
       els.hostPassphrase.value = "";
+      els.hostIgnorePaths.value = (h.ignore_paths || []).join(", ");
       els.hostTestMsg.classList.add("hidden");
       toggleHostAuthFields();
     });

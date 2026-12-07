@@ -60,6 +60,23 @@ def save_hosts_raw(data_dir: Path, hosts: list[dict[str, Any]]) -> None:
         pass
 
 
+def _parse_ignore_paths(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        items = [str(x) for x in raw]
+    elif isinstance(raw, str):
+        items = re.split(r"[,;\n]+", raw)
+    else:
+        return []
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        cleaned = item.strip().replace("\\", "/").strip("/")
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result
+
+
 def sanitize_host(h: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": h.get("id", ""),
@@ -70,6 +87,7 @@ def sanitize_host(h: dict[str, Any]) -> dict[str, Any]:
         "auth_type": h.get("auth_type", "password"),
         "key_path": h.get("key_path", ""),
         "root_dir": h.get("root_dir", "/"),
+        "ignore_paths": _parse_ignore_paths(h.get("ignore_paths")),
         "has_password": bool(h.get("password")),
         "has_passphrase": bool(h.get("passphrase")),
     }
@@ -132,6 +150,13 @@ def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | 
     elif not HOST_ID_RE.fullmatch(host_id):
         raise ValueError("主机 ID 仅支持字母、数字、下划线和短横线")
 
+    if "ignore_paths" in payload:
+        ignore_paths = _parse_ignore_paths(payload.get("ignore_paths"))
+    elif existing:
+        ignore_paths = _parse_ignore_paths(existing.get("ignore_paths"))
+    else:
+        ignore_paths = []
+
     return {
         "id": host_id,
         "name": name,
@@ -143,6 +168,7 @@ def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | 
         "key_path": key_path,
         "passphrase": passphrase,
         "root_dir": root_dir,
+        "ignore_paths": ignore_paths,
     }
 
 
@@ -168,6 +194,24 @@ def delete_host(data_dir: Path, host_id: str) -> None:
     if len(filtered) == len(hosts):
         raise ValueError("指定的远程主机不存在")
     save_hosts_raw(data_dir, filtered)
+
+
+def add_host_ignore_path(data_dir: Path, host_id: str, rel_path: str) -> dict[str, Any]:
+    if not HOST_ID_RE.fullmatch(host_id or ""):
+        raise ValueError("非法的远程主机 ID")
+    cleaned = rel_path.strip().replace("\\", "/").strip("/")
+    if not cleaned:
+        raise ValueError("忽略路径不能为空")
+    hosts = load_hosts_raw(data_dir)
+    for idx, h in enumerate(hosts):
+        if h.get("id") == host_id:
+            current = _parse_ignore_paths(h.get("ignore_paths"))
+            if cleaned not in current:
+                current.append(cleaned)
+            hosts[idx]["ignore_paths"] = current
+            save_hosts_raw(data_dir, hosts)
+            return sanitize_host(hosts[idx])
+    raise ValueError("指定的远程主机不存在")
 
 
 def resolve_test_host_cfg(data_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
@@ -261,12 +305,19 @@ def _sftp_mkdir_p(sftp: Any, remote_dir: str) -> None:
             sftp.mkdir(cur)
 
 
+def _is_ignored_remote_entry(
+    name: str, rel: str, ignore_names: set[str], ignore_paths: set[str]
+) -> bool:
+    return name in ignore_names or name in ignore_paths or rel in ignore_paths
+
+
 def build_remote_file_tree(
     host_cfg: dict[str, Any],
     ignore_names: set[str],
     is_allowed_file_fn: Callable[[Path], bool],
 ) -> list[dict[str, Any]]:
     root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    ignore_paths = set(_parse_ignore_paths(host_cfg.get("ignore_paths")))
     counter = {"count": 0}
 
     def _walk(sftp: Any, cur_dir: str, rel_prefix: str, depth: int) -> list[dict[str, Any]]:
@@ -283,9 +334,11 @@ def build_remote_file_tree(
             if counter["count"] >= MAX_REMOTE_TREE_ITEMS:
                 break
             name = attr.filename
-            if name in ignore_names or name in {".", ".."}:
+            if name in {".", ".."}:
                 continue
             rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            if _is_ignored_remote_entry(name, rel, ignore_names, ignore_paths):
+                continue
             full = posixpath.join(cur_dir, name)
             mode = attr.st_mode or 0
             if stat.S_ISDIR(mode):
@@ -394,6 +447,7 @@ def search_remote_workspace(
     if not needle:
         return []
     root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    ignore_paths = set(_parse_ignore_paths(host_cfg.get("ignore_paths")))
     matches: list[dict[str, Any]] = []
 
     def _walk(sftp: Any, cur_dir: str, rel_prefix: str, depth: int) -> None:
@@ -408,9 +462,11 @@ def search_remote_workspace(
             if len(matches) >= max_results:
                 return
             name = attr.filename
-            if name in ignore_names or name in {".", ".."}:
+            if name in {".", ".."}:
                 continue
             rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            if _is_ignored_remote_entry(name, rel, ignore_names, ignore_paths):
+                continue
             full = posixpath.join(cur_dir, name)
             mode = attr.st_mode or 0
             if stat.S_ISDIR(mode):
