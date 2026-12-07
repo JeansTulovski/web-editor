@@ -485,6 +485,7 @@ body.light .btn-system.has-update { color: #b45309; }
   .search-box input, .host-select, .host-form input, .host-form select, .rules-toolbar input { font-size: 16px; }
   .mobile-fab-group {
     display: flex;
+    flex-direction: column;
     gap: 8px;
     position: fixed;
     right: 14px;
@@ -500,5 +501,5 @@ body.light .btn-system.has-update { color: #b45309; }
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
   }
   .mobile-fab-save { background: var(--primary); border: 1px solid var(--primary); color: #fff; }
-  .mobile-fab-revert { background: var(--bg-elev); border: 1px solid var(--border); color: var(--text); }
+  .mobile-fab-revert { background: #d97706; border: 1px solid #d97706; color: #fff; }
 }

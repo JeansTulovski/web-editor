@@ -94,10 +94,20 @@ function isDirty() {
   return Boolean(state.currentPath) && els.editor.value !== state.savedContent;
 }
 
+function updateMobileFabPosition() {
+  if (!els.mobileFabGroup || !window.visualViewport) return;
+  const vv = window.visualViewport;
+  const kbOffset = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
+  els.mobileFabGroup.style.bottom = kbOffset > 50 ? `${Math.round(kbOffset + 12)}px` : "";
+}
+
 function updateDirtyBadge() {
   const dirty = isDirty();
   els.dirtyBadge.classList.toggle("hidden", !dirty);
-  if (els.mobileFabGroup) els.mobileFabGroup.classList.toggle("hidden", !dirty);
+  if (els.mobileFabGroup) {
+    els.mobileFabGroup.classList.toggle("hidden", !dirty);
+    if (dirty) updateMobileFabPosition();
+  }
 }
 
 function updateLineNumbers() {
@@ -1173,6 +1183,11 @@ document.getElementById("btn-mobile-revert").addEventListener("click", async () 
   if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
   setStatus("已还原未保存修改", "ok");
 });
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", updateMobileFabPosition);
+  window.visualViewport.addEventListener("scroll", updateMobileFabPosition);
+}
 
 // Init
 refreshHosts().then(async () => {
