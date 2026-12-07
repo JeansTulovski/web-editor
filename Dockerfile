@@ -14,9 +14,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY app.py /app/app.py
 COPY remote_hosts.py /app/remote_hosts.py
 COPY static /app/static
-COPY .git /tmp/.git
-RUN (git --git-dir=/tmp/.git rev-parse HEAD 2>/dev/null || echo "${APP_COMMIT}") > /app/.app_commit \
-    && rm -rf /tmp/.git
+RUN echo "${APP_COMMIT}" > /app/.app_commit
 
 ENV HOST=0.0.0.0 \
     PORT=8080 \
