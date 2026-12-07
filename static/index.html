@@ -21,6 +21,13 @@
         </div>
       </div>
 
+      <div class="host-bar">
+        <select id="host-select" class="host-select" title="切换工作区或远程主机">
+          <option value="local">本地工作区</option>
+        </select>
+        <button id="btn-hosts" class="icon-btn" title="管理远程主机">主机</button>
+      </div>
+
       <div class="search-box">
         <input id="global-search" type="text" placeholder="全局搜索文件内容（回车）...">
       </div>
@@ -145,6 +152,70 @@
       <div class="modal-footer" style="justify-content: space-between;">
         <span class="muted">每次保存前自动快照，恢复前也会自动备份当前内容</span>
         <button id="btn-history-close-footer" class="btn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="hosts-modal" class="modal hidden">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 style="margin:0;">远程主机管理（SSH / SFTP）</h3>
+        <button id="btn-hosts-close" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="hosts-list" class="hosts-list"></div>
+        <form id="host-form" class="host-form">
+          <input id="host-id" type="hidden">
+          <div class="form-grid">
+            <div class="form-row">
+              <label class="field-label" for="host-name">名称</label>
+              <input id="host-name" type="text" placeholder="例如：软路由 / 香港VPS" required>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="host-ip">IP / 域名</label>
+              <input id="host-ip" type="text" placeholder="192.168.1.1" required>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="host-port">端口</label>
+              <input id="host-port" type="number" value="22" min="1" max="65535" required>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="host-user">用户名</label>
+              <input id="host-user" type="text" placeholder="root" required>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="host-auth-type">认证方式</label>
+              <select id="host-auth-type">
+                <option value="password">密码</option>
+                <option value="key">私钥路径</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="host-root-dir">远程根目录</label>
+              <input id="host-root-dir" type="text" value="/etc" placeholder="/etc/openclash" required>
+            </div>
+          </div>
+          <div id="host-password-row" class="form-row">
+            <label class="field-label" for="host-password">密码（编辑时留空则保留原密码）</label>
+            <input id="host-password" type="password" placeholder="输入 SSH 密码">
+          </div>
+          <div id="host-key-fields" class="form-grid hidden">
+            <div class="form-row">
+              <label class="field-label" for="host-key-path">私钥路径（容器/宿主机路径）</label>
+              <input id="host-key-path" type="text" placeholder="/root/.ssh/id_ed25519">
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="host-passphrase">私钥口令（可选，留空保留）</label>
+              <input id="host-passphrase" type="password" placeholder="无口令可留空">
+            </div>
+          </div>
+          <div id="host-test-msg" class="muted hidden"></div>
+          <div class="modal-footer" style="padding:10px 0 0; border-top:none;">
+            <button type="button" id="btn-host-reset" class="btn">清空</button>
+            <button type="button" id="btn-host-test" class="btn">测试连接</button>
+            <button type="submit" class="btn btn-primary">保存主机</button>
+          </div>
+        </form>
       </div>
     </div>
   </div>

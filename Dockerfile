@@ -1,11 +1,16 @@
-FROM python:3.12-alpine
+FROM python:3.12-slim
 
 WORKDIR /app
 
-RUN apk add --no-cache git \
-    && pip install --no-cache-dir pyyaml
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY app.py /app/app.py
+COPY remote_hosts.py /app/remote_hosts.py
 COPY static /app/static
 
 ENV HOST=0.0.0.0 \

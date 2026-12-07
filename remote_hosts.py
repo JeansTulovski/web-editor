@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""SSH/SFTP remote host management and file operations."""
+
+from __future__ import annotations
+
+import json
+import os
+import posixpath
+import re
+import stat
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+try:
+    import paramiko  # type: ignore
+except ImportError:  # pragma: no cover
+    paramiko = None
+
+HOSTS_FILE_NAME = ".editor-hosts.json"
+HOST_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+MAX_REMOTE_TREE_DEPTH = 6
+MAX_REMOTE_TREE_ITEMS = 1500
+MAX_REMOTE_SEARCH_FILE_SIZE = 1024 * 1024
+
+
+def is_paramiko_available() -> bool:
+    return paramiko is not None
+
+
+def _require_paramiko() -> Any:
+    if paramiko is None:
+        raise ValueError("未安装 paramiko，无法连接远程主机（请安装 requirements.txt）")
+    return paramiko
+
+
+def _hosts_file_path(data_dir: Path) -> Path:
+    return data_dir / HOSTS_FILE_NAME
+
+
+def load_hosts_raw(data_dir: Path) -> list[dict[str, Any]]:
+    path = _hosts_file_path(data_dir)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_hosts_raw(data_dir: Path, hosts: list[dict[str, Any]]) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = _hosts_file_path(data_dir)
+    path.write_text(json.dumps(hosts, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def sanitize_host(h: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": h.get("id", ""),
+        "name": h.get("name", ""),
+        "host": h.get("host", ""),
+        "port": int(h.get("port", 22) or 22),
+        "username": h.get("username", ""),
+        "auth_type": h.get("auth_type", "password"),
+        "key_path": h.get("key_path", ""),
+        "root_dir": h.get("root_dir", "/"),
+        "has_password": bool(h.get("password")),
+        "has_passphrase": bool(h.get("passphrase")),
+    }
+
+
+def list_hosts(data_dir: Path) -> list[dict[str, Any]]:
+    return [sanitize_host(h) for h in load_hosts_raw(data_dir)]
+
+
+def get_host_by_id(data_dir: Path, host_id: str) -> dict[str, Any]:
+    if not HOST_ID_RE.fullmatch(host_id or ""):
+        raise ValueError("非法的远程主机 ID")
+    for h in load_hosts_raw(data_dir):
+        if h.get("id") == host_id:
+            return h
+    raise ValueError("指定的远程主机不存在")
+
+
+def _normalize_host_payload(payload: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    host = str(payload.get("host", "")).strip()
+    username = str(payload.get("username", "")).strip()
+    root_dir = posixpath.normpath(str(payload.get("root_dir", "/")).strip() or "/")
+    auth_type = str(payload.get("auth_type", "password")).strip().lower()
+    key_path = str(payload.get("key_path", "")).strip()
+
+    try:
+        port = int(payload.get("port", 22) or 22)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("端口号必须是 1-65535 的整数") from exc
+    if port < 1 or port > 65535:
+        raise ValueError("端口号必须在 1-65535 之间")
+
+    if not name or not host or not username:
+        raise ValueError("主机名称、IP/域名和用户名不能为空")
+    if not root_dir.startswith("/"):
+        raise ValueError("远程根目录必须是绝对路径（以 / 开头）")
+    if auth_type not in {"password", "key"}:
+        raise ValueError("认证方式仅支持 password 或 key")
+    if auth_type == "key" and not key_path:
+        raise ValueError("使用私钥认证时必须填写私钥路径")
+
+    password = payload.get("password")
+    if password is None or password == "":
+        password = existing.get("password", "") if existing else ""
+    else:
+        password = str(password)
+
+    passphrase = payload.get("passphrase")
+    if passphrase is None or passphrase == "":
+        passphrase = existing.get("passphrase", "") if existing else ""
+    else:
+        passphrase = str(passphrase)
+
+    host_id = str(payload.get("id", "")).strip()
+    if existing:
+        host_id = str(existing["id"])
+    elif not host_id:
+        host_id = f"host_{uuid.uuid4().hex[:8]}"
+    elif not HOST_ID_RE.fullmatch(host_id):
+        raise ValueError("主机 ID 仅支持字母、数字、下划线和短横线")
+
+    return {
+        "id": host_id,
+        "name": name,
+        "host": host,
+        "port": port,
+        "username": username,
+        "auth_type": auth_type,
+        "password": password,
+        "key_path": key_path,
+        "passphrase": passphrase,
+        "root_dir": root_dir,
+    }
+
+
+def upsert_host(data_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    hosts = load_hosts_raw(data_dir)
+    req_id = str(payload.get("id", "")).strip()
+    existing_idx = next((i for i, h in enumerate(hosts) if h.get("id") == req_id), None) if req_id else None
+    existing = hosts[existing_idx] if existing_idx is not None else None
+    record = _normalize_host_payload(payload, existing=existing)
+    if existing_idx is not None:
+        hosts[existing_idx] = record
+    else:
+        hosts.append(record)
+    save_hosts_raw(data_dir, hosts)
+    return sanitize_host(record)
+
+
+def delete_host(data_dir: Path, host_id: str) -> None:
+    if not HOST_ID_RE.fullmatch(host_id or ""):
+        raise ValueError("非法的远程主机 ID")
+    hosts = load_hosts_raw(data_dir)
+    filtered = [h for h in hosts if h.get("id") != host_id]
+    if len(filtered) == len(hosts):
+        raise ValueError("指定的远程主机不存在")
+    save_hosts_raw(data_dir, filtered)
+
+
+def resolve_test_host_cfg(data_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    req_id = str(payload.get("id", "")).strip()
+    existing = None
+    if req_id:
+        try:
+            existing = get_host_by_id(data_dir, req_id)
+        except ValueError:
+            existing = None
+    return _normalize_host_payload(payload, existing=existing)
+
+
+def resolve_remote_path(root_dir: str, rel_path: str) -> tuple[str, str]:
+    root = posixpath.normpath(root_dir or "/")
+    cleaned = posixpath.normpath("/" + (rel_path or "").replace("\\", "/")).lstrip("/")
+    if cleaned in ("", "."):
+        return root, ""
+    candidate = posixpath.normpath(posixpath.join(root, cleaned))
+    if root != "/" and candidate != root and not candidate.startswith(root + "/"):
+        raise ValueError("非法路径：禁止访问远程根目录之外的文件")
+    return candidate, cleaned
+
+
+@contextmanager
+def open_sftp_session(host_cfg: dict[str, Any], timeout: int = 10) -> Iterator[Any]:
+    pm = _require_paramiko()
+    client = pm.SSHClient()
+    client.set_missing_host_key_policy(pm.AutoAddPolicy())
+    connect_kwargs: dict[str, Any] = {
+        "hostname": host_cfg["host"],
+        "port": int(host_cfg.get("port", 22) or 22),
+        "username": host_cfg["username"],
+        "timeout": timeout,
+        "banner_timeout": timeout,
+        "auth_timeout": timeout,
+        "allow_agent": False,
+        "look_for_keys": False,
+    }
+    if host_cfg.get("auth_type") == "key":
+        key_path = str(Path(host_cfg.get("key_path", "")).expanduser())
+        if not Path(key_path).is_file():
+            raise ValueError(f"私钥文件不存在: {key_path}")
+        connect_kwargs["key_filename"] = key_path
+        if host_cfg.get("passphrase"):
+            connect_kwargs["passphrase"] = host_cfg["passphrase"]
+    else:
+        connect_kwargs["password"] = host_cfg.get("password", "")
+
+    sftp = None
+    try:
+        client.connect(**connect_kwargs)
+        sftp = client.open_sftp()
+        yield sftp
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"SSH/SFTP 连接失败: {exc}") from exc
+    finally:
+        if sftp is not None:
+            try:
+                sftp.close()
+            except Exception:
+                pass
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def test_remote_host(host_cfg: dict[str, Any]) -> dict[str, Any]:
+    root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    with open_sftp_session(host_cfg) as sftp:
+        try:
+            st = sftp.stat(root_dir)
+        except Exception as exc:
+            raise ValueError(f"远程根目录不可访问 ({root_dir}): {exc}") from exc
+        if not stat.S_ISDIR(st.st_mode or 0):
+            raise ValueError(f"远程根路径不是目录: {root_dir}")
+    return {"ok": True, "message": f"连接成功，远程目录 {root_dir} 可用"}
+
+
+def _sftp_mkdir_p(sftp: Any, remote_dir: str) -> None:
+    parts = [p for p in remote_dir.split("/") if p]
+    cur = "/" if remote_dir.startswith("/") else ""
+    for part in parts:
+        cur = posixpath.join(cur, part) if cur else part
+        try:
+            sftp.stat(cur)
+        except OSError:
+            sftp.mkdir(cur)
+
+
+def build_remote_file_tree(
+    host_cfg: dict[str, Any],
+    ignore_names: set[str],
+    is_allowed_file_fn: Callable[[Path], bool],
+) -> list[dict[str, Any]]:
+    root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    counter = {"count": 0}
+
+    def _walk(sftp: Any, cur_dir: str, rel_prefix: str, depth: int) -> list[dict[str, Any]]:
+        if depth > MAX_REMOTE_TREE_DEPTH or counter["count"] >= MAX_REMOTE_TREE_ITEMS:
+            return []
+        try:
+            attrs = sftp.listdir_attr(cur_dir)
+        except OSError:
+            return []
+
+        attrs.sort(key=lambda a: (not stat.S_ISDIR(a.st_mode or 0), a.filename.lower()))
+        items: list[dict[str, Any]] = []
+        for attr in attrs:
+            if counter["count"] >= MAX_REMOTE_TREE_ITEMS:
+                break
+            name = attr.filename
+            if name in ignore_names or name in {".", ".."}:
+                continue
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            full = posixpath.join(cur_dir, name)
+            mode = attr.st_mode or 0
+            if stat.S_ISDIR(mode):
+                counter["count"] += 1
+                items.append(
+                    {
+                        "name": name,
+                        "path": rel,
+                        "type": "dir",
+                        "children": _walk(sftp, full, rel, depth + 1),
+                    }
+                )
+            elif stat.S_ISREG(mode) and is_allowed_file_fn(Path(name)):
+                counter["count"] += 1
+                items.append(
+                    {
+                        "name": name,
+                        "path": rel,
+                        "type": "file",
+                        "ext": Path(name).suffix.lower(),
+                        "size": int(attr.st_size or 0),
+                        "mtime": int(attr.st_mtime or 0),
+                    }
+                )
+        return items
+
+    with open_sftp_session(host_cfg) as sftp:
+        return _walk(sftp, root_dir, "", 0)
+
+
+def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]:
+    target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+    if not norm_rel:
+        raise ValueError("文件路径不能为空")
+    with open_sftp_session(host_cfg) as sftp:
+        try:
+            st = sftp.stat(target)
+        except OSError as exc:
+            raise ValueError(f"远程文件不存在: {norm_rel}") from exc
+        if stat.S_ISDIR(st.st_mode or 0):
+            raise ValueError(f"目标路径是目录而非文件: {norm_rel}")
+        with sftp.open(target, "rb") as fp:
+            raw = fp.read()
+        try:
+            return raw.decode("utf-8"), norm_rel
+        except UnicodeDecodeError as exc:
+            raise ValueError("远程文件不是 UTF-8 文本格式") from exc
+
+
+def write_remote_file(host_cfg: dict[str, Any], rel_path: str, content: str) -> tuple[str | None, str]:
+    target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+    if not norm_rel:
+        raise ValueError("文件路径不能为空")
+    with open_sftp_session(host_cfg) as sftp:
+        old_content: str | None = None
+        try:
+            st = sftp.stat(target)
+            if stat.S_ISREG(st.st_mode or 0):
+                with sftp.open(target, "rb") as fp:
+                    old_content = fp.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            old_content = None
+
+        parent = posixpath.dirname(target)
+        if parent:
+            _sftp_mkdir_p(sftp, parent)
+        with sftp.open(target, "wb") as fp:
+            fp.write(content.encode("utf-8"))
+        return old_content, norm_rel
+
+
+def mkdir_remote(host_cfg: dict[str, Any], rel_path: str) -> str:
+    target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+    if not norm_rel:
+        raise ValueError("目录路径不能为空")
+    with open_sftp_session(host_cfg) as sftp:
+        _sftp_mkdir_p(sftp, target)
+    return norm_rel
+
+
+def delete_remote_path(host_cfg: dict[str, Any], rel_path: str) -> None:
+    target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+    if not norm_rel:
+        raise ValueError("禁止删除根目录")
+    with open_sftp_session(host_cfg) as sftp:
+        try:
+            st = sftp.stat(target)
+        except OSError as exc:
+            raise ValueError(f"远程目标不存在: {norm_rel}") from exc
+        if stat.S_ISDIR(st.st_mode or 0):
+            if sftp.listdir(target):
+                raise ValueError("只能删除空目录")
+            sftp.rmdir(target)
+        else:
+            sftp.remove(target)
+
+
+def search_remote_workspace(
+    host_cfg: dict[str, Any],
+    query: str,
+    ignore_names: set[str],
+    is_allowed_file_fn: Callable[[Path], bool],
+    max_results: int = 200,
+) -> list[dict[str, Any]]:
+    needle = query.strip().lower()
+    if not needle:
+        return []
+    root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    matches: list[dict[str, Any]] = []
+
+    def _walk(sftp: Any, cur_dir: str, rel_prefix: str, depth: int) -> None:
+        if depth > MAX_REMOTE_TREE_DEPTH or len(matches) >= max_results:
+            return
+        try:
+            attrs = sftp.listdir_attr(cur_dir)
+        except OSError:
+            return
+        attrs.sort(key=lambda a: a.filename.lower())
+        for attr in attrs:
+            if len(matches) >= max_results:
+                return
+            name = attr.filename
+            if name in ignore_names or name in {".", ".."}:
+                continue
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            full = posixpath.join(cur_dir, name)
+            mode = attr.st_mode or 0
+            if stat.S_ISDIR(mode):
+                _walk(sftp, full, rel, depth + 1)
+            elif stat.S_ISREG(mode) and is_allowed_file_fn(Path(name)):
+                if (attr.st_size or 0) > MAX_REMOTE_SEARCH_FILE_SIZE:
+                    continue
+                try:
+                    with sftp.open(full, "rb") as fp:
+                        text = fp.read().decode("utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                for idx, line in enumerate(text.splitlines(), start=1):
+                    if needle in line.lower():
+                        matches.append({"path": rel, "line": idx, "text": line.strip()[:200]})
+                        if len(matches) >= max_results:
+                            return
+
+    with open_sftp_session(host_cfg) as sftp:
+        _walk(sftp, root_dir, "", 0)
+    return matches

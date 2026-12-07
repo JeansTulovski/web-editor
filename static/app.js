@@ -1,5 +1,7 @@
 const state = {
   tree: [],
+  currentHost: "local",
+  hosts: [],
   currentPath: "",
   savedContent: "",
   mode: "code",
@@ -38,6 +40,23 @@ const els = {
   historyPreviewWrap: document.getElementById("history-preview-wrap"),
   historyPreviewTitle: document.getElementById("history-preview-title"),
   historyPreview: document.getElementById("history-preview"),
+  hostSelect: document.getElementById("host-select"),
+  hostsModal: document.getElementById("hosts-modal"),
+  hostsList: document.getElementById("hosts-list"),
+  hostForm: document.getElementById("host-form"),
+  hostId: document.getElementById("host-id"),
+  hostName: document.getElementById("host-name"),
+  hostIp: document.getElementById("host-ip"),
+  hostPort: document.getElementById("host-port"),
+  hostUser: document.getElementById("host-user"),
+  hostAuthType: document.getElementById("host-auth-type"),
+  hostRootDir: document.getElementById("host-root-dir"),
+  hostPasswordRow: document.getElementById("host-password-row"),
+  hostPassword: document.getElementById("host-password"),
+  hostKeyFields: document.getElementById("host-key-fields"),
+  hostKeyPath: document.getElementById("host-key-path"),
+  hostPassphrase: document.getElementById("host-passphrase"),
+  hostTestMsg: document.getElementById("host-test-msg"),
 };
 
 async function api(url, options = {}) {
@@ -99,7 +118,7 @@ function renderTreeNodes(nodes, depth = 0) {
       e.stopPropagation();
       if (!confirm(`确定删除 ${node.path} 吗？`)) return;
       try {
-        await api(`/api/file?path=${encodeURIComponent(node.path)}`, { method: "DELETE" });
+        await api(`/api/file?path=${encodeURIComponent(node.path)}&host=${encodeURIComponent(state.currentHost)}`, { method: "DELETE" });
         if (state.currentPath === node.path) {
           state.currentPath = "";
           state.savedContent = "";
@@ -144,11 +163,34 @@ function renderTree() {
 }
 
 async function refreshFiles() {
-  const data = await api("/api/files");
+  const data = await api(`/api/files?host=${encodeURIComponent(state.currentHost)}`);
   state.tree = data.tree || [];
   els.workspaceRoot.textContent = data.root;
   els.workspaceRoot.title = data.root;
   renderTree();
+}
+
+async function refreshHosts() {
+  try {
+    const data = await api("/api/hosts");
+    state.hosts = data.hosts || [];
+    const prev = state.currentHost;
+    els.hostSelect.innerHTML = '<option value="local">本地工作区</option>';
+    for (const h of state.hosts) {
+      const opt = document.createElement("option");
+      opt.value = h.id;
+      opt.textContent = `🌐 ${h.name} (${h.host})`;
+      els.hostSelect.appendChild(opt);
+    }
+    if (prev !== "local" && state.hosts.some((h) => h.id === prev)) {
+      els.hostSelect.value = prev;
+    } else {
+      state.currentHost = "local";
+      els.hostSelect.value = "local";
+    }
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
 }
 
 async function refreshGitStatus() {
@@ -185,7 +227,7 @@ function applyValidation(v) {
 async function openFile(path, targetLine = null) {
   if (isDirty() && !confirm("当前文件有未保存修改，确定切换吗？")) return;
   try {
-    const data = await api(`/api/file?path=${encodeURIComponent(path)}`);
+    const data = await api(`/api/file?path=${encodeURIComponent(path)}&host=${encodeURIComponent(state.currentHost)}`);
     state.currentPath = data.path;
     state.savedContent = data.content;
     els.currentPath.textContent = data.path;
@@ -219,7 +261,7 @@ async function saveCurrentFile() {
   try {
     const data = await api("/api/file", {
       method: "POST",
-      body: JSON.stringify({ path: state.currentPath, content: els.editor.value }),
+      body: JSON.stringify({ host: state.currentHost, path: state.currentPath, content: els.editor.value }),
     });
     state.savedContent = els.editor.value;
     updateDirtyBadge();
@@ -418,7 +460,7 @@ document.getElementById("btn-new-file").addEventListener("click", async () => {
   const path = prompt("输入新文件相对路径（例如 rules/jeans-direct.list 或 config.yaml）：");
   if (!path) return;
   try {
-    await api("/api/file", { method: "POST", body: JSON.stringify({ path: path.trim(), content: "" }) });
+    await api("/api/file", { method: "POST", body: JSON.stringify({ host: state.currentHost, path: path.trim(), content: "" }) });
     await refreshFiles();
     await openFile(path.trim());
   } catch (err) {
@@ -430,7 +472,7 @@ document.getElementById("btn-new-dir").addEventListener("click", async () => {
   const path = prompt("输入新目录相对路径（例如 rules）：");
   if (!path) return;
   try {
-    await api("/api/mkdir", { method: "POST", body: JSON.stringify({ path: path.trim() }) });
+    await api("/api/mkdir", { method: "POST", body: JSON.stringify({ host: state.currentHost, path: path.trim() }) });
     state.expandedDirs.add(path.trim());
     await refreshFiles();
   } catch (err) {
@@ -446,7 +488,7 @@ els.searchInput.addEventListener("keydown", async (e) => {
     return;
   }
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&host=${encodeURIComponent(state.currentHost)}`);
     els.searchResults.innerHTML = "";
     els.searchResults.classList.remove("hidden");
     if (!data.results.length) {
@@ -503,6 +545,10 @@ if (localStorage.getItem("editor-theme") === "light") document.body.classList.ad
 
 // Git modal
 document.getElementById("btn-git").addEventListener("click", async () => {
+  if (state.currentHost !== "local") {
+    setStatus("远程主机模式暂不支持本地 Git 同步", "warn");
+    return;
+  }
   const git = await refreshGitStatus();
   els.gitLog.classList.add("hidden");
   if (!git.is_repo) {
@@ -557,7 +603,7 @@ async function openHistoryModal() {
   els.historyModal.classList.remove("hidden");
 
   try {
-    const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}`);
+    const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(state.currentHost)}`);
     const versions = data.versions || [];
     els.historyList.innerHTML = "";
     if (!versions.length) {
@@ -589,7 +635,7 @@ async function openHistoryModal() {
       btnPreview.addEventListener("click", async () => {
         try {
           const res = await api(
-            `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}`
+            `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(state.currentHost)}`
           );
           els.historyPreviewTitle.textContent = `快照内容：${item.label}`;
           els.historyPreview.textContent = res.content;
@@ -608,7 +654,7 @@ async function openHistoryModal() {
         try {
           const res = await api("/api/history/restore", {
             method: "POST",
-            body: JSON.stringify({ path: state.currentPath, version: item.version }),
+            body: JSON.stringify({ host: state.currentHost, path: state.currentPath, version: item.version }),
           });
           els.editor.value = res.content;
           state.savedContent = res.content;
@@ -643,6 +689,175 @@ els.historyModal.addEventListener("click", (e) => {
   if (e.target === els.historyModal) els.historyModal.classList.add("hidden");
 });
 
+// Host switching & management modal
+function toggleHostAuthFields() {
+  const isKey = els.hostAuthType.value === "key";
+  els.hostPasswordRow.classList.toggle("hidden", isKey);
+  els.hostKeyFields.classList.toggle("hidden", !isKey);
+}
+
+function resetHostForm() {
+  els.hostForm.reset();
+  els.hostId.value = "";
+  els.hostPort.value = "22";
+  els.hostRootDir.value = "/etc";
+  els.hostAuthType.value = "password";
+  els.hostTestMsg.classList.add("hidden");
+  toggleHostAuthFields();
+}
+
+function collectHostPayload() {
+  return {
+    id: els.hostId.value.trim(),
+    name: els.hostName.value.trim(),
+    host: els.hostIp.value.trim(),
+    port: Number(els.hostPort.value || 22),
+    username: els.hostUser.value.trim(),
+    auth_type: els.hostAuthType.value,
+    password: els.hostPassword.value,
+    key_path: els.hostKeyPath.value.trim(),
+    passphrase: els.hostPassphrase.value,
+    root_dir: els.hostRootDir.value.trim() || "/",
+  };
+}
+
+function renderHostsModalList() {
+  els.hostsList.innerHTML = "";
+  if (!state.hosts.length) {
+    els.hostsList.innerHTML = '<div class="muted" style="padding:8px;">暂无远程主机，请在下方添加。</div>';
+    return;
+  }
+  for (const h of state.hosts) {
+    const row = document.createElement("div");
+    row.className = "host-item";
+
+    const info = document.createElement("div");
+    info.innerHTML = `<strong>${h.name}</strong> <span class="muted">${h.username}@${h.host}:${h.port} · ${h.root_dir}</span>`;
+
+    const ops = document.createElement("div");
+    ops.className = "history-actions";
+
+    const btnEdit = document.createElement("button");
+    btnEdit.type = "button";
+    btnEdit.className = "btn";
+    btnEdit.textContent = "编辑";
+    btnEdit.addEventListener("click", () => {
+      els.hostId.value = h.id;
+      els.hostName.value = h.name;
+      els.hostIp.value = h.host;
+      els.hostPort.value = String(h.port);
+      els.hostUser.value = h.username;
+      els.hostAuthType.value = h.auth_type || "password";
+      els.hostRootDir.value = h.root_dir || "/";
+      els.hostPassword.value = "";
+      els.hostKeyPath.value = h.key_path || "";
+      els.hostPassphrase.value = "";
+      els.hostTestMsg.classList.add("hidden");
+      toggleHostAuthFields();
+    });
+
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "btn btn-danger";
+    btnDel.textContent = "删除";
+    btnDel.addEventListener("click", async () => {
+      if (!confirm(`确定删除远程主机「${h.name}」吗？`)) return;
+      try {
+        await api(`/api/hosts?id=${encodeURIComponent(h.id)}`, { method: "DELETE" });
+        if (state.currentHost === h.id) {
+          state.currentHost = "local";
+          state.currentPath = "";
+          state.savedContent = "";
+          els.editor.value = "";
+          els.currentPath.textContent = "未选择文件";
+          showPane("empty");
+        }
+        await refreshHosts();
+        renderHostsModalList();
+        await refreshFiles();
+        setStatus(`已删除主机 ${h.name}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    });
+
+    ops.appendChild(btnEdit);
+    ops.appendChild(btnDel);
+    row.appendChild(info);
+    row.appendChild(ops);
+    els.hostsList.appendChild(row);
+  }
+}
+
+els.hostSelect.addEventListener("change", async () => {
+  const nextHost = els.hostSelect.value;
+  if (isDirty() && !confirm("当前文件有未保存修改，确定切换主机吗？")) {
+    els.hostSelect.value = state.currentHost;
+    return;
+  }
+  state.currentHost = nextHost;
+  state.currentPath = "";
+  state.savedContent = "";
+  state.expandedDirs.clear();
+  els.editor.value = "";
+  els.currentPath.textContent = "未选择文件";
+  els.searchResults.classList.add("hidden");
+  updateDirtyBadge();
+  showPane("empty");
+  try {
+    await refreshFiles();
+    setStatus(nextHost === "local" ? "已切换到本地工作区" : "已切换到远程主机", "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
+
+document.getElementById("btn-hosts").addEventListener("click", async () => {
+  await refreshHosts();
+  renderHostsModalList();
+  resetHostForm();
+  els.hostsModal.classList.remove("hidden");
+});
+document.getElementById("btn-hosts-close").addEventListener("click", () => els.hostsModal.classList.add("hidden"));
+els.hostsModal.addEventListener("click", (e) => {
+  if (e.target === els.hostsModal) els.hostsModal.classList.add("hidden");
+});
+els.hostAuthType.addEventListener("change", toggleHostAuthFields);
+document.getElementById("btn-host-reset").addEventListener("click", resetHostForm);
+
+document.getElementById("btn-host-test").addEventListener("click", async () => {
+  els.hostTestMsg.textContent = "正在测试连接...";
+  els.hostTestMsg.className = "muted";
+  els.hostTestMsg.classList.remove("hidden");
+  try {
+    const res = await api("/api/hosts/test", {
+      method: "POST",
+      body: JSON.stringify(collectHostPayload()),
+    });
+    els.hostTestMsg.textContent = res.message || "连接成功";
+    els.hostTestMsg.style.color = "var(--ok)";
+  } catch (err) {
+    els.hostTestMsg.textContent = err.message;
+    els.hostTestMsg.style.color = "var(--err)";
+  }
+});
+
+els.hostForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await api("/api/hosts", {
+      method: "POST",
+      body: JSON.stringify(collectHostPayload()),
+    });
+    await refreshHosts();
+    renderHostsModalList();
+    resetHostForm();
+    setStatus(`已保存主机 ${res.host.name}`, "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
+
 // Init
-refreshFiles();
+refreshHosts().then(() => refreshFiles());
 refreshGitStatus();

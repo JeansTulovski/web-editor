@@ -23,6 +23,8 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
+import remote_hosts
+
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -45,7 +47,16 @@ ALLOWED_EXTENSIONS = {
     ".py",
 }
 
-IGNORE_NAMES = {".git", "__pycache__", ".DS_Store", "node_modules", ".venv", "venv", ".history"}
+IGNORE_NAMES = {
+    ".git",
+    "__pycache__",
+    ".DS_Store",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".history",
+    remote_hosts.HOSTS_FILE_NAME,
+}
 HISTORY_DIR_NAME = ".history"
 DEFAULT_HISTORY_MAX_VERSIONS = 20
 HISTORY_VERSION_RE = re.compile(r"^\d{8}_\d{6}(?:_\d{2})?$")
@@ -86,14 +97,26 @@ def get_history_max_versions() -> int:
 
 def _ensure_not_history_path(root: Path, target: Path) -> str:
     norm_rel = target.resolve().relative_to(root.resolve()).as_posix()
-    if norm_rel == HISTORY_DIR_NAME or norm_rel.startswith(f"{HISTORY_DIR_NAME}/"):
-        raise ValueError("禁止访问历史快照目录")
+    if (
+        norm_rel == HISTORY_DIR_NAME
+        or norm_rel.startswith(f"{HISTORY_DIR_NAME}/")
+        or norm_rel == remote_hosts.HOSTS_FILE_NAME
+    ):
+        raise ValueError("禁止访问内部配置或历史快照目录")
     return norm_rel
 
 
-def _resolve_history_dir(root: Path, norm_rel: str) -> tuple[Path, str]:
+def _history_base_dir(root: Path, host_id: str | None = None) -> Path:
+    if not host_id or host_id == "local":
+        return root / HISTORY_DIR_NAME
+    if not remote_hosts.HOST_ID_RE.fullmatch(host_id):
+        raise ValueError("非法的远程主机 ID")
+    return root / HISTORY_DIR_NAME / host_id
+
+
+def _resolve_history_dir(root: Path, norm_rel: str, host_id: str | None = None) -> tuple[Path, str]:
     rel_obj = Path(norm_rel)
-    history_parent = root / HISTORY_DIR_NAME / rel_obj.parent
+    history_parent = _history_base_dir(root, host_id) / rel_obj.parent
     return history_parent, rel_obj.name
 
 
@@ -128,18 +151,17 @@ def _prune_history_snapshots(history_parent: Path, filename: str, max_versions: 
             pass
 
 
-def create_history_snapshot(root: Path, target: Path, new_content: str | None = None) -> str | None:
-    if not target.is_file():
-        return None
-    norm_rel = _ensure_not_history_path(root, target)
-    try:
-        old_content = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+def create_history_snapshot_from_content(
+    root: Path,
+    norm_rel: str,
+    old_content: str,
+    new_content: str | None = None,
+    host_id: str | None = None,
+) -> str | None:
     if new_content is not None and old_content == new_content:
         return None
 
-    history_parent, filename = _resolve_history_dir(root, norm_rel)
+    history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
     history_parent.mkdir(parents=True, exist_ok=True)
 
     base_ver = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -159,12 +181,33 @@ def create_history_snapshot(root: Path, target: Path, new_content: str | None = 
     return version
 
 
-def list_history_snapshots(root: Path, rel_path: str) -> list[dict[str, Any]]:
-    target = resolve_safe_path(rel_path, root)
-    if target == root:
-        raise ValueError("文件路径不能为空")
+def create_history_snapshot(root: Path, target: Path, new_content: str | None = None) -> str | None:
+    if not target.is_file():
+        return None
     norm_rel = _ensure_not_history_path(root, target)
-    history_parent, filename = _resolve_history_dir(root, norm_rel)
+    try:
+        old_content = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return create_history_snapshot_from_content(root, norm_rel, old_content, new_content=new_content)
+
+
+def _normalize_rel_for_host(root: Path, rel_path: str, host_id: str | None = None) -> tuple[str, Path | None]:
+    if not host_id or host_id == "local":
+        target = resolve_safe_path(rel_path, root)
+        if target == root:
+            raise ValueError("文件路径不能为空")
+        return _ensure_not_history_path(root, target), target
+    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+    _, norm_rel = remote_hosts.resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+    if not norm_rel:
+        raise ValueError("文件路径不能为空")
+    return norm_rel, None
+
+
+def list_history_snapshots(root: Path, rel_path: str, host_id: str | None = None) -> list[dict[str, Any]]:
+    norm_rel, _ = _normalize_rel_for_host(root, rel_path, host_id=host_id)
+    history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
     versions: list[dict[str, Any]] = []
     for ver, item in _iter_history_entries(history_parent, filename):
         stat = item.stat()
@@ -179,28 +222,37 @@ def list_history_snapshots(root: Path, rel_path: str) -> list[dict[str, Any]]:
     return versions
 
 
-def read_history_snapshot(root: Path, rel_path: str, version: str) -> tuple[str, Path, Path]:
+def read_history_snapshot(
+    root: Path, rel_path: str, version: str, host_id: str | None = None
+) -> tuple[str, Path | None, Path, str]:
     if not HISTORY_VERSION_RE.fullmatch(version):
         raise ValueError("非法的历史版本标识")
-    target = resolve_safe_path(rel_path, root)
-    if target == root:
-        raise ValueError("文件路径不能为空")
-    norm_rel = _ensure_not_history_path(root, target)
-    history_root = (root / HISTORY_DIR_NAME).resolve()
-    history_parent, filename = _resolve_history_dir(root, norm_rel)
+    norm_rel, target = _normalize_rel_for_host(root, rel_path, host_id=host_id)
+    history_root = _history_base_dir(root, host_id).resolve()
+    history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
     snapshot_path = (history_parent / f"{filename}.{version}").resolve()
     if history_root not in snapshot_path.parents or not snapshot_path.is_file():
         raise ValueError("指定的历史快照不存在")
-    return snapshot_path.read_text(encoding="utf-8"), target, snapshot_path
+    return snapshot_path.read_text(encoding="utf-8"), target, snapshot_path, norm_rel
 
 
-def restore_history_snapshot(root: Path, rel_path: str, version: str) -> dict[str, Any]:
-    snapshot_content, target, _ = read_history_snapshot(root, rel_path, version)
-    norm_rel = _ensure_not_history_path(root, target)
-    if target.is_file():
-        create_history_snapshot(root, target, new_content=snapshot_content)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(snapshot_content, encoding="utf-8")
+def restore_history_snapshot(
+    root: Path, rel_path: str, version: str, host_id: str | None = None
+) -> dict[str, Any]:
+    snapshot_content, target, _, norm_rel = read_history_snapshot(root, rel_path, version, host_id=host_id)
+    if not host_id or host_id == "local":
+        assert target is not None
+        if target.is_file():
+            create_history_snapshot(root, target, new_content=snapshot_content)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(snapshot_content, encoding="utf-8")
+    else:
+        host_cfg = remote_hosts.get_host_by_id(root, host_id)
+        old_content, _ = remote_hosts.write_remote_file(host_cfg, norm_rel, snapshot_content)
+        if old_content is not None:
+            create_history_snapshot_from_content(
+                root, norm_rel, old_content, new_content=snapshot_content, host_id=host_id
+            )
     return {
         "ok": True,
         "path": norm_rel,
@@ -548,27 +600,67 @@ class EditorHandler(BaseHTTPRequestHandler):
         params = urllib.parse.parse_qs(parsed.query)
         root = get_data_dir()
 
-        if parsed.path == "/api/files":
+        if parsed.path == "/api/hosts":
             self._send_json(
                 HTTPStatus.OK,
-                {"root": str(root), "tree": build_file_tree(root), "yaml_enabled": yaml is not None},
+                {
+                    "hosts": remote_hosts.list_hosts(root),
+                    "paramiko_enabled": remote_hosts.is_paramiko_available(),
+                },
             )
+            return
+
+        if parsed.path == "/api/files":
+            host_id = (params.get("host") or ["local"])[0].strip() or "local"
+            try:
+                if host_id == "local":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "host": "local",
+                            "root": str(root),
+                            "tree": build_file_tree(root),
+                            "yaml_enabled": yaml is not None,
+                        },
+                    )
+                else:
+                    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    tree = remote_hosts.build_remote_file_tree(host_cfg, IGNORE_NAMES, is_allowed_file)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "host": host_id,
+                            "root": f"{host_cfg['username']}@{host_cfg['host']}:{host_cfg['root_dir']}",
+                            "tree": tree,
+                            "yaml_enabled": yaml is not None,
+                        },
+                    )
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
 
         if parsed.path == "/api/file":
             rel = (params.get("path") or [""])[0]
+            host_id = (params.get("host") or ["local"])[0].strip() or "local"
             try:
-                target = resolve_safe_path(rel, root)
-                if not target.is_file():
-                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "文件不存在"})
-                    return
-                content = target.read_text(encoding="utf-8")
+                if host_id == "local":
+                    target = resolve_safe_path(rel, root)
+                    _ensure_not_history_path(root, target)
+                    if not target.is_file():
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "文件不存在"})
+                        return
+                    content = target.read_text(encoding="utf-8")
+                    norm_rel = rel
+                else:
+                    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    content, norm_rel = remote_hosts.read_remote_file(host_cfg, rel)
                 self._send_json(
                     HTTPStatus.OK,
                     {
-                        "path": rel,
+                        "host": host_id,
+                        "path": norm_rel,
                         "content": content,
-                        "validation": validate_content(rel, content),
+                        "validation": validate_content(norm_rel, content),
                     },
                 )
             except Exception as exc:
@@ -577,7 +669,16 @@ class EditorHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/search":
             q = (params.get("q") or [""])[0]
-            self._send_json(HTTPStatus.OK, {"results": search_in_workspace(root, q)})
+            host_id = (params.get("host") or ["local"])[0].strip() or "local"
+            try:
+                if host_id == "local":
+                    results = search_in_workspace(root, q)
+                else:
+                    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    results = remote_hosts.search_remote_workspace(host_cfg, q, IGNORE_NAMES, is_allowed_file)
+                self._send_json(HTTPStatus.OK, {"results": results})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
 
         if parsed.path == "/api/git/status":
@@ -586,8 +687,12 @@ class EditorHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/history":
             rel = (params.get("path") or [""])[0]
+            host_id = (params.get("host") or ["local"])[0].strip() or "local"
             try:
-                self._send_json(HTTPStatus.OK, {"path": rel, "versions": list_history_snapshots(root, rel)})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"path": rel, "host": host_id, "versions": list_history_snapshots(root, rel, host_id=host_id)},
+                )
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
@@ -595,8 +700,9 @@ class EditorHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/history/content":
             rel = (params.get("path") or [""])[0]
             version = (params.get("version") or [""])[0]
+            host_id = (params.get("host") or ["local"])[0].strip() or "local"
             try:
-                content, _, _ = read_history_snapshot(root, rel, version)
+                content, _, _, _ = read_history_snapshot(root, rel, version, host_id=host_id)
                 self._send_json(HTTPStatus.OK, {"path": rel, "version": version, "content": content})
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -618,37 +724,68 @@ class EditorHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            if parsed.path == "/api/hosts":
+                host_item = remote_hosts.upsert_host(root, body)
+                self._send_json(HTTPStatus.OK, {"ok": True, "host": host_item})
+                return
+
+            if parsed.path == "/api/hosts/test":
+                cfg = remote_hosts.resolve_test_host_cfg(root, body)
+                self._send_json(HTTPStatus.OK, remote_hosts.test_remote_host(cfg))
+                return
+
             if parsed.path == "/api/file":
                 rel = str(body.get("path", "")).strip()
+                host_id = str(body.get("host", "local")).strip() or "local"
                 if not rel:
                     raise ValueError("文件路径不能为空")
                 content = str(body.get("content", ""))
-                target = resolve_safe_path(rel, root)
-                _ensure_not_history_path(root, target)
-                snapshot = create_history_snapshot(root, target, new_content=content) if target.is_file() else None
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content, encoding="utf-8")
+                if host_id == "local":
+                    target = resolve_safe_path(rel, root)
+                    _ensure_not_history_path(root, target)
+                    snapshot = create_history_snapshot(root, target, new_content=content) if target.is_file() else None
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content, encoding="utf-8")
+                    norm_rel = rel
+                else:
+                    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    old_content, norm_rel = remote_hosts.write_remote_file(host_cfg, rel, content)
+                    snapshot = (
+                        create_history_snapshot_from_content(
+                            root, norm_rel, old_content, new_content=content, host_id=host_id
+                        )
+                        if old_content is not None
+                        else None
+                    )
                 self._send_json(
                     HTTPStatus.OK,
-                    {"ok": True, "path": rel, "snapshot": snapshot, "validation": validate_content(rel, content)},
+                    {"ok": True, "host": host_id, "path": norm_rel, "snapshot": snapshot, "validation": validate_content(norm_rel, content)},
                 )
                 return
 
             if parsed.path == "/api/history/restore":
                 rel = str(body.get("path", "")).strip()
                 version = str(body.get("version", "")).strip()
+                host_id = str(body.get("host", "local")).strip() or "local"
                 if not rel or not version:
                     raise ValueError("文件路径和版本标识不能为空")
-                self._send_json(HTTPStatus.OK, restore_history_snapshot(root, rel, version))
+                self._send_json(HTTPStatus.OK, restore_history_snapshot(root, rel, version, host_id=host_id))
                 return
 
             if parsed.path == "/api/mkdir":
                 rel = str(body.get("path", "")).strip()
+                host_id = str(body.get("host", "local")).strip() or "local"
                 if not rel:
                     raise ValueError("目录路径不能为空")
-                target = resolve_safe_path(rel, root)
-                target.mkdir(parents=True, exist_ok=True)
-                self._send_json(HTTPStatus.OK, {"ok": True, "path": rel})
+                if host_id == "local":
+                    target = resolve_safe_path(rel, root)
+                    _ensure_not_history_path(root, target)
+                    target.mkdir(parents=True, exist_ok=True)
+                    norm_rel = rel
+                else:
+                    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    norm_rel = remote_hosts.mkdir_remote(host_cfg, rel)
+                self._send_json(HTTPStatus.OK, {"ok": True, "path": norm_rel})
                 return
 
             if parsed.path == "/api/validate":
@@ -695,26 +832,42 @@ class EditorHandler(BaseHTTPRequestHandler):
             return
 
         parsed = urllib.parse.urlparse(self.path)
+        params = urllib.parse.parse_qs(parsed.query)
+        root = get_data_dir()
+
+        if parsed.path == "/api/hosts":
+            host_id = (params.get("id") or [""])[0].strip()
+            try:
+                remote_hosts.delete_host(root, host_id)
+                self._send_json(HTTPStatus.OK, {"ok": True})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
         if parsed.path != "/api/file":
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "未知接口"})
             return
 
-        params = urllib.parse.parse_qs(parsed.query)
         rel = (params.get("path") or [""])[0]
-        root = get_data_dir()
+        host_id = (params.get("host") or ["local"])[0].strip() or "local"
         try:
-            target = resolve_safe_path(rel, root)
-            if target == root:
-                raise ValueError("禁止删除根目录")
-            if target.is_file():
-                target.unlink()
-            elif target.is_dir():
-                if any(target.iterdir()):
-                    raise ValueError("只能删除空目录")
-                target.rmdir()
+            if host_id == "local":
+                target = resolve_safe_path(rel, root)
+                if target == root:
+                    raise ValueError("禁止删除根目录")
+                _ensure_not_history_path(root, target)
+                if target.is_file():
+                    target.unlink()
+                elif target.is_dir():
+                    if any(target.iterdir()):
+                        raise ValueError("只能删除空目录")
+                    target.rmdir()
+                else:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "目标不存在"})
+                    return
             else:
-                self._send_json(HTTPStatus.NOT_FOUND, {"error": "目标不存在"})
-                return
+                host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                remote_hosts.delete_remote_path(host_cfg, rel)
             self._send_json(HTTPStatus.OK, {"ok": True})
         except Exception as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
