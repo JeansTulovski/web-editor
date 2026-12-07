@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import hmac
+import io
 import json
 import mimetypes
 import os
@@ -22,6 +23,11 @@ try:
     import yaml  # type: ignore
 except ImportError:  # pragma: no cover
     yaml = None
+
+try:
+    from ruamel.yaml import YAML as RuamelYAML  # type: ignore
+except ImportError:  # pragma: no cover
+    RuamelYAML = None
 
 import remote_hosts
 
@@ -350,7 +356,9 @@ def validate_content(path_str: str, content: str) -> dict[str, Any]:
         stats = analyze_rules(content)
         msg = f"共 {stats['active_count']} 条有效规则，{stats['comment_count']} 条注释"
         if stats["duplicate_count"] > 0:
-            msg += f"，发现 {stats['duplicate_count']} 条重复规则"
+            dup_lines = "、".join(str(d["line"]) for d in stats["duplicates"][:10])
+            suffix = "等" if stats["duplicate_count"] > 10 else ""
+            msg += f"，发现 {stats['duplicate_count']} 条重复规则（第 {dup_lines}{suffix} 行）"
         return {
             "valid": True,
             "format": "rules",
@@ -458,6 +466,17 @@ def format_content(path_str: str, content: str) -> str:
         obj = json.loads(content or "{}")
         return json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
     if ext in {".yaml", ".yml"}:
+        if RuamelYAML is not None:
+            ryaml = RuamelYAML(typ="rt")
+            ryaml.preserve_quotes = True
+            ryaml.width = 4096
+            ryaml.indent(mapping=2, sequence=4, offset=2)
+            obj = ryaml.load(content or "")
+            if obj is None:
+                return content
+            buf = io.StringIO()
+            ryaml.dump(obj, buf)
+            return buf.getvalue()
         if yaml is None:
             raise ValueError("未安装 PyYAML，无法格式化 YAML")
         obj = yaml.safe_load(content or "")

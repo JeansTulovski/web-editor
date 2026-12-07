@@ -6,6 +6,7 @@ const state = {
   savedContent: "",
   mode: "code",
   expandedDirs: new Set(),
+  diagnostics: new Map(),
 };
 
 const els = {
@@ -20,6 +21,7 @@ const els = {
   rulesPane: document.getElementById("rules-pane"),
   previewPane: document.getElementById("preview-pane"),
   editor: document.getElementById("code-editor"),
+  codeHighlight: document.getElementById("code-highlight"),
   lineNumbers: document.getElementById("line-numbers"),
   statusValidation: document.getElementById("status-validation"),
   statusCursor: document.getElementById("status-cursor"),
@@ -84,11 +86,40 @@ function updateDirtyBadge() {
 
 function updateLineNumbers() {
   const count = els.editor.value.split("\n").length || 1;
-  let lines = "";
+  const parts = new Array(count);
   for (let i = 1; i <= count; i += 1) {
-    lines += `${i}\n`;
+    const diag = state.diagnostics.get(i);
+    const cls = diag ? (diag.level === "err" ? "ln ln-err" : "ln ln-warn") : "ln";
+    parts[i - 1] = `<span class="${cls}">${i}</span>`;
   }
-  els.lineNumbers.textContent = lines;
+  els.lineNumbers.innerHTML = parts.join("\n");
+}
+
+let highlightRaf = 0;
+function updateHighlight() {
+  if (highlightRaf) cancelAnimationFrame(highlightRaf);
+  highlightRaf = requestAnimationFrame(() => {
+    highlightRaf = 0;
+    if (typeof window.renderHighlightedCode === "function") {
+      els.codeHighlight.innerHTML = window.renderHighlightedCode(
+        els.editor.value,
+        state.currentPath,
+        state.diagnostics
+      );
+      els.codeHighlight.scrollTop = els.editor.scrollTop;
+      els.codeHighlight.scrollLeft = els.editor.scrollLeft;
+    }
+  });
+}
+
+let autoValidateTimer = 0;
+function scheduleAutoValidate() {
+  if (autoValidateTimer) clearTimeout(autoValidateTimer);
+  if (!state.currentPath) return;
+  autoValidateTimer = setTimeout(() => {
+    autoValidateTimer = 0;
+    validateCurrent();
+  }, 500);
 }
 
 function updateCursorPos() {
@@ -122,7 +153,10 @@ function renderTreeNodes(nodes, depth = 0) {
         if (state.currentPath === node.path) {
           state.currentPath = "";
           state.savedContent = "";
+          state.diagnostics = new Map();
           els.editor.value = "";
+          updateLineNumbers();
+          updateHighlight();
           els.currentPath.textContent = "未选择文件";
           showPane("empty");
         }
@@ -219,6 +253,18 @@ function showPane(mode) {
 
 function applyValidation(v) {
   if (!v) return;
+  const nextDiag = new Map();
+  if (!v.valid && v.line) {
+    nextDiag.set(Number(v.line), { level: "err", message: v.message || "语法错误" });
+  } else if (v.stats && Array.isArray(v.stats.duplicates)) {
+    for (const d of v.stats.duplicates) {
+      nextDiag.set(Number(d.line), { level: "warn", message: `与第 ${d.first_line} 行重复` });
+    }
+  }
+  state.diagnostics = nextDiag;
+  updateLineNumbers();
+  updateHighlight();
+
   if (!v.valid) setStatus(v.message, "err");
   else if (v.warning) setStatus(v.message, "warn");
   else setStatus(v.message, "ok");
@@ -233,6 +279,7 @@ async function openFile(path, targetLine = null) {
     els.currentPath.textContent = data.path;
     els.editor.value = data.content;
     updateLineNumbers();
+    updateHighlight();
     updateDirtyBadge();
     renderTree();
     applyValidation(data.validation);
@@ -294,6 +341,7 @@ async function formatCurrent() {
     });
     els.editor.value = data.content;
     updateLineNumbers();
+    updateHighlight();
     updateDirtyBadge();
     applyValidation(data.validation);
     if (state.mode === "rules") await renderRulesTable();
@@ -420,13 +468,17 @@ async function switchMode(mode) {
 // Event bindings
 els.editor.addEventListener("input", () => {
   updateLineNumbers();
+  updateHighlight();
   updateDirtyBadge();
   updateCursorPos();
+  scheduleAutoValidate();
 });
 els.editor.addEventListener("click", updateCursorPos);
 els.editor.addEventListener("keyup", updateCursorPos);
 els.editor.addEventListener("scroll", () => {
   els.lineNumbers.scrollTop = els.editor.scrollTop;
+  els.codeHighlight.scrollTop = els.editor.scrollTop;
+  els.codeHighlight.scrollLeft = els.editor.scrollLeft;
 });
 els.editor.addEventListener("keydown", (e) => {
   if (e.key === "Tab") {
@@ -436,7 +488,9 @@ els.editor.addEventListener("keydown", (e) => {
     els.editor.value = els.editor.value.slice(0, start) + "  " + els.editor.value.slice(end);
     els.editor.selectionStart = els.editor.selectionEnd = start + 2;
     updateLineNumbers();
+    updateHighlight();
     updateDirtyBadge();
+    scheduleAutoValidate();
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
@@ -518,6 +572,7 @@ document.getElementById("btn-rule-add").addEventListener("click", () => {
   els.editor.value = (base ? base + "\n" : "") + val + "\n";
   els.ruleNewInput.value = "";
   updateLineNumbers();
+  updateHighlight();
   updateDirtyBadge();
   renderRulesTable();
 });
@@ -530,6 +585,7 @@ async function runDedup(sort) {
   });
   els.editor.value = data.content;
   updateLineNumbers();
+  updateHighlight();
   updateDirtyBadge();
   await renderRulesTable();
   setStatus(`已移除 ${data.removed} 条重复规则`, "ok");
@@ -591,6 +647,20 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderHistoryPreview(content, filePath) {
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const lineHtmls =
+    typeof window.renderHighlightedCode === "function"
+      ? window.renderHighlightedCode(content, filePath, new Map()).split("\n")
+      : content.split("\n").map((l) => esc(l) || "\u200b");
+  els.historyPreview.innerHTML = lineHtmls
+    .map(
+      (lineHtml, idx) =>
+        `<div class="history-code-row"><span class="history-ln">${idx + 1}</span><span class="history-code">${lineHtml}</span></div>`
+    )
+    .join("");
+}
+
 async function openHistoryModal() {
   if (!state.currentPath) {
     setStatus("请先选择要查看历史版本的文件", "warn");
@@ -598,7 +668,7 @@ async function openHistoryModal() {
   }
   els.historyPath.textContent = state.currentPath;
   els.historyPreviewWrap.classList.add("hidden");
-  els.historyPreview.textContent = "";
+  els.historyPreview.innerHTML = "";
   els.historyList.innerHTML = '<div class="muted" style="padding:12px;">加载中...</div>';
   els.historyModal.classList.remove("hidden");
 
@@ -638,7 +708,7 @@ async function openHistoryModal() {
             `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(state.currentHost)}`
           );
           els.historyPreviewTitle.textContent = `快照内容：${item.label}`;
-          els.historyPreview.textContent = res.content;
+          renderHistoryPreview(res.content, state.currentPath);
           els.historyPreviewWrap.classList.remove("hidden");
         } catch (err) {
           setStatus(err.message, "err");
@@ -768,7 +838,10 @@ function renderHostsModalList() {
           state.currentHost = "local";
           state.currentPath = "";
           state.savedContent = "";
+          state.diagnostics = new Map();
           els.editor.value = "";
+          updateLineNumbers();
+          updateHighlight();
           els.currentPath.textContent = "未选择文件";
           showPane("empty");
         }
