@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY app.py /app/app.py
 COPY remote_hosts.py /app/remote_hosts.py
 COPY static /app/static
+COPY VERSION /app/VERSION
 COPY . /tmp/src
 RUN if [ "${APP_COMMIT}" != "unknown" ] && [ -n "${APP_COMMIT}" ]; then \
         echo "${APP_COMMIT}" > /app/.app_commit; \

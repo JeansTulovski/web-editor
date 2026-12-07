@@ -404,19 +404,13 @@ function renderPinnedTree(fileHosts) {
     label.textContent = `📄 ${h.name}`;
     top.appendChild(label);
 
-    const pathEl = document.createElement("span");
-    pathEl.className = "pinned-item-path";
-    pathEl.textContent = h.root_dir;
-    top.appendChild(pathEl);
-    row.appendChild(top);
-
-    const bottom = document.createElement("div");
-    bottom.className = "pinned-item-bottom";
+    const ops = document.createElement("span");
+    ops.className = "tree-ops";
 
     const sub = document.createElement("span");
     sub.className = "tree-sub";
     sub.textContent = h.host;
-    bottom.appendChild(sub);
+    ops.appendChild(sub);
 
     const unpinBtn = document.createElement("button");
     unpinBtn.className = "tree-unpin";
@@ -433,7 +427,16 @@ function renderPinnedTree(fileHosts) {
         setStatus(err.message, "err");
       }
     });
-    bottom.appendChild(unpinBtn);
+    ops.appendChild(unpinBtn);
+    top.appendChild(ops);
+    row.appendChild(top);
+
+    const bottom = document.createElement("div");
+    bottom.className = "pinned-item-bottom";
+    const pathEl = document.createElement("span");
+    pathEl.className = "pinned-item-path";
+    pathEl.textContent = h.root_dir;
+    bottom.appendChild(pathEl);
     row.appendChild(bottom);
 
     row.addEventListener("click", () => openFile(fileName, null, h.id));

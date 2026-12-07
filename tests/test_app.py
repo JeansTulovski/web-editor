@@ -345,6 +345,35 @@ class WebEditorTests(unittest.TestCase):
             self.assertTrue(created[0].closed)
         remote_hosts._SFTP_POOL.clear()
 
+    def test_check_app_update_falls_back_to_version_file(self):
+        class FakeResp:
+            def __init__(self, body):
+                self.body = body.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self.body
+
+        commits_json = '[{"sha":"abc1234567","commit":{"message":"init","committer":{"date":"2026-01-01"}}}]'
+        with patch("app.get_current_app_commit", return_value="unknown"):
+            with patch("app.get_current_app_version", return_value="1.4.0"):
+                with patch("urllib.request.urlopen", return_value=FakeResp(commits_json)):
+                    with patch("app._fetch_remote_version", return_value="1.4.0"):
+                        res1 = app.check_app_update(force=True)
+                        self.assertTrue(res1["ok"])
+                        self.assertEqual(res1["current_short"], "v1.4.0")
+                        self.assertEqual(res1["latest_short"], "v1.4.0")
+                        self.assertFalse(res1["has_update"])
+                    with patch("app._fetch_remote_version", return_value="1.5.0"):
+                        res2 = app.check_app_update(force=True)
+                        self.assertTrue(res2["has_update"])
+                        self.assertEqual(res2["latest_short"], "v1.5.0")
+
 
 if __name__ == "__main__":
     unittest.main()

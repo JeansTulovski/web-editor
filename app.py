@@ -770,6 +770,27 @@ def get_current_app_commit() -> str:
     return os.environ.get("APP_COMMIT", "").strip() or "unknown"
 
 
+def get_current_app_version() -> str:
+    ver_file = BASE_DIR / "VERSION"
+    if ver_file.is_file():
+        try:
+            return ver_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+    return ""
+
+
+def _fetch_remote_version(repo: str, branch: str, headers: dict[str, str]) -> str:
+    url = f"https://api.github.com/repos/{repo}/contents/VERSION?ref={urllib.parse.quote(branch)}"
+    req_headers = {**headers, "Accept": "application/vnd.github.raw"}
+    req = urllib.request.Request(url, headers=req_headers)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.read().decode("utf-8").strip()
+    except Exception:
+        return ""
+
+
 def check_app_update(force: bool = False) -> dict[str, Any]:
     now = time.time()
     if not force and _UPDATE_CACHE["data"] is not None and (now - _UPDATE_CACHE["ts"]) < UPDATE_CACHE_TTL:
@@ -779,6 +800,12 @@ def check_app_update(force: bool = False) -> dict[str, Any]:
     branch = os.environ.get("GITHUB_BRANCH", DEFAULT_GITHUB_BRANCH).strip() or DEFAULT_GITHUB_BRANCH
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     current_commit = get_current_app_commit()
+    current_version = get_current_app_version()
+    fallback_short = (
+        current_commit[:7]
+        if current_commit != "unknown"
+        else (f"v{current_version}" if current_version else "unknown")
+    )
     update_cmd = "git pull && docker compose up -d --build"
 
     headers = {
@@ -803,17 +830,31 @@ def check_app_update(force: bool = False) -> dict[str, Any]:
             for item in (items if isinstance(items, list) else [])
         ]
         latest_commit = commits[0]["sha"] if commits else ""
-        has_update = bool(
-            latest_commit and current_commit != "unknown" and not latest_commit.startswith(current_commit)
-        )
+        if current_commit != "unknown":
+            current_short = current_commit[:7]
+            latest_short = latest_commit[:7] if latest_commit else ""
+            has_update = bool(latest_commit and not latest_commit.startswith(current_commit))
+        elif current_version:
+            current_short = f"v{current_version}"
+            remote_version = _fetch_remote_version(repo, branch, headers)
+            if remote_version:
+                latest_short = f"v{remote_version}"
+                has_update = remote_version != current_version
+            else:
+                latest_short = current_short
+                has_update = False
+        else:
+            current_short = "unknown"
+            latest_short = latest_commit[:7] if latest_commit else ""
+            has_update = False
         result = {
             "ok": True,
             "repo": repo,
             "branch": branch,
             "current_commit": current_commit,
-            "current_short": current_commit[:7] if current_commit != "unknown" else "unknown",
+            "current_short": current_short,
             "latest_commit": latest_commit,
-            "latest_short": latest_commit[:7] if latest_commit else "",
+            "latest_short": latest_short,
             "has_update": has_update,
             "commits": commits,
             "update_cmd": update_cmd,
@@ -828,7 +869,7 @@ def check_app_update(force: bool = False) -> dict[str, Any]:
             "repo": repo,
             "branch": branch,
             "current_commit": current_commit,
-            "current_short": current_commit[:7] if current_commit != "unknown" else "unknown",
+            "current_short": fallback_short,
             "has_update": False,
             "error": f"检查更新失败（{hint}）",
             "update_cmd": update_cmd,
@@ -839,7 +880,7 @@ def check_app_update(force: bool = False) -> dict[str, Any]:
             "repo": repo,
             "branch": branch,
             "current_commit": current_commit,
-            "current_short": current_commit[:7] if current_commit != "unknown" else "unknown",
+            "current_short": fallback_short,
             "has_update": False,
             "error": f"检查更新失败: {exc}",
             "update_cmd": update_cmd,
