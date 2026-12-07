@@ -218,6 +218,17 @@ class WebEditorTests(unittest.TestCase):
             )
             self.assertEqual(test_cfg["password"], "secret123")
 
+    def test_is_allowed_file(self):
+        self.assertTrue(app.is_allowed_file(Path("server.acl")))
+        self.assertTrue(app.is_allowed_file(Path("mihomo.service")))
+        self.assertTrue(app.is_allowed_file(Path(".env")))
+        self.assertFalse(app.is_allowed_file(Path("Country.mmdb")))
+        self.assertFalse(app.is_allowed_file(Path("geoip.dat")))
+        self.assertFalse(app.is_allowed_file(Path("rules.mrs")))
+        self.assertFalse(app.is_allowed_file(Path("a.png")))
+        self.assertFalse(app.is_allowed_file(Path("archive.tar.gz")))
+        self.assertFalse(app.is_allowed_file(Path(".hidden")))
+
 
 if __name__ == "__main__":
     unittest.main()

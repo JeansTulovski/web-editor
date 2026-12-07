@@ -24,7 +24,10 @@
       p.endsWith(".ini") ||
       p.endsWith(".toml") ||
       p.endsWith(".env") ||
-      p.endsWith(".gitignore")
+      p.endsWith(".gitignore") ||
+      p.endsWith(".acl") ||
+      p.endsWith(".cfg") ||
+      p.endsWith(".service")
     ) {
       return "rules";
     }

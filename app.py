@@ -64,6 +64,66 @@ ALLOWED_EXTENSIONS = {
     ".py",
 }
 
+BINARY_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".bmp",
+    ".ico",
+    ".pdf",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".bz2",
+    ".xz",
+    ".7z",
+    ".rar",
+    ".db",
+    ".sqlite",
+    ".sqlite3",
+    ".mmdb",
+    ".dat",
+    ".mrs",
+    ".bin",
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".wasm",
+    ".o",
+    ".a",
+    ".pyc",
+    ".pyo",
+    ".class",
+    ".jar",
+    ".mp3",
+    ".mp4",
+    ".mkv",
+    ".mov",
+    ".avi",
+    ".flac",
+    ".wav",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".eot",
+    ".lockb",
+}
+
+ALLOWED_DOTFILES = {
+    ".gitignore",
+    ".env",
+    ".bashrc",
+    ".zshrc",
+    ".profile",
+    ".dockerignore",
+    ".editorconfig",
+}
+
 IGNORE_NAMES = {
     ".git",
     "__pycache__",
@@ -309,9 +369,10 @@ def delete_history_snapshot(
 
 
 def is_allowed_file(path: Path) -> bool:
-    if path.name.startswith(".") and path.suffix not in ALLOWED_EXTENSIONS:
-        return path.name in {".gitignore", ".env"}
-    return path.suffix.lower() in ALLOWED_EXTENSIONS or path.suffix == ""
+    suffix = path.suffix.lower()
+    if path.name.startswith("."):
+        return path.name in ALLOWED_DOTFILES or suffix in ALLOWED_EXTENSIONS
+    return suffix not in BINARY_EXTENSIONS
 
 
 def build_file_tree(root: Path, current: Path | None = None) -> list[dict[str, Any]]:
