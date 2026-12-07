@@ -14,7 +14,17 @@ const state = {
   editorLines: [""],
   virtualRange: { start: -1, end: -1 },
   rulesRenderLimit: 300,
+  rulesCache: { content: null, analysis: null },
 };
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 const els = {
   fileTree: document.getElementById("file-tree"),
@@ -168,18 +178,26 @@ function renderVirtualEditor(force = false) {
   els.codeHighlight.scrollLeft = els.editor.scrollLeft;
 }
 
-function updateLineNumbers() {
+function syncAndRenderEditor() {
   syncEditorLines();
   renderVirtualEditor(true);
 }
 
-function updateHighlight() {
+function scheduleVirtualRender() {
   if (virtualRaf) cancelAnimationFrame(virtualRaf);
   virtualRaf = requestAnimationFrame(() => {
     virtualRaf = 0;
     syncEditorLines();
     renderVirtualEditor(true);
   });
+}
+
+function updateLineNumbers() {
+  syncAndRenderEditor();
+}
+
+function updateHighlight() {
+  scheduleVirtualRender();
 }
 
 let autoValidateTimer = 0;
@@ -195,8 +213,17 @@ function scheduleAutoValidate() {
 
 function updateCursorPos() {
   const pos = els.editor.selectionStart || 0;
-  const before = els.editor.value.slice(0, pos).split("\n");
-  els.statusCursor.textContent = `行 ${before.length}, 列 ${before[before.length - 1].length + 1}`;
+  const text = els.editor.value;
+  let line = 1;
+  let lastNewline = -1;
+  let idx = text.indexOf("\n");
+  while (idx !== -1 && idx < pos) {
+    line += 1;
+    lastNewline = idx;
+    idx = text.indexOf("\n", idx + 1);
+  }
+  const col = pos - lastNewline;
+  els.statusCursor.textContent = `行 ${line}, 列 ${col}`;
 }
 
 function joinPosixPath(rootDir, relPath) {
@@ -320,13 +347,19 @@ function renderPinnedTree(fileHosts) {
     label.textContent = `📄 ${h.name}`;
     top.appendChild(label);
 
-    const ops = document.createElement("span");
-    ops.className = "tree-ops";
+    const pathEl = document.createElement("span");
+    pathEl.className = "pinned-item-path";
+    pathEl.textContent = h.root_dir;
+    top.appendChild(pathEl);
+    row.appendChild(top);
+
+    const bottom = document.createElement("div");
+    bottom.className = "pinned-item-bottom";
 
     const sub = document.createElement("span");
     sub.className = "tree-sub";
     sub.textContent = h.host;
-    ops.appendChild(sub);
+    bottom.appendChild(sub);
 
     const unpinBtn = document.createElement("button");
     unpinBtn.className = "tree-unpin";
@@ -343,14 +376,8 @@ function renderPinnedTree(fileHosts) {
         setStatus(err.message, "err");
       }
     });
-    ops.appendChild(unpinBtn);
-    top.appendChild(ops);
-    row.appendChild(top);
-
-    const pathEl = document.createElement("div");
-    pathEl.className = "pinned-item-path";
-    pathEl.textContent = h.root_dir;
-    row.appendChild(pathEl);
+    bottom.appendChild(unpinBtn);
+    row.appendChild(bottom);
 
     row.addEventListener("click", () => openFile(fileName, null, h.id));
     frag.appendChild(row);
@@ -511,8 +538,7 @@ function applyValidation(v) {
     }
   }
   state.diagnostics = nextDiag;
-  updateLineNumbers();
-  updateHighlight();
+  syncAndRenderEditor();
 
   if (!v.valid) setStatus(v.message, "err");
   else if (v.warning) setStatus(v.message, "warn");
@@ -591,7 +617,9 @@ async function saveCurrentFile() {
     state.savedContent = els.editor.value;
     updateDirtyBadge();
     applyValidation(data.validation);
-    await refreshGitStatus();
+    if (state.localWorkspaceEnabled && targetHost === "local") {
+      await refreshGitStatus();
+    }
   } catch (err) {
     setStatus(err.message, "err");
   }
@@ -618,8 +646,7 @@ async function formatCurrent() {
       body: JSON.stringify({ path: state.currentPath, content: els.editor.value }),
     });
     els.editor.value = data.content;
-    updateLineNumbers();
-    updateHighlight();
+    syncAndRenderEditor();
     updateDirtyBadge();
     applyValidation(data.validation);
     if (state.mode === "rules") await renderRulesTable();
@@ -628,16 +655,23 @@ async function formatCurrent() {
   }
 }
 
-async function renderRulesTable() {
+async function renderRulesTable(forceAnalyze = false) {
   if (!state.currentPath) return;
-  const analysis = await api("/api/rules/analyze", {
-    method: "POST",
-    body: JSON.stringify({ content: els.editor.value }),
-  });
+  const currentContent = els.editor.value;
+  let analysis;
+  if (!forceAnalyze && state.rulesCache.content === currentContent && state.rulesCache.analysis) {
+    analysis = state.rulesCache.analysis;
+  } else {
+    analysis = await api("/api/rules/analyze", {
+      method: "POST",
+      body: JSON.stringify({ content: currentContent }),
+    });
+    state.rulesCache = { content: currentContent, analysis };
+  }
   els.rulesSummary.textContent = `有效规则 ${analysis.active_count} 条 · 注释 ${analysis.comment_count} 条 · 重复 ${analysis.duplicate_count} 条`;
 
   const filter = els.ruleFilter.value.trim().toLowerCase();
-  const lines = els.editor.value.split("\n");
+  const lines = currentContent.split("\n");
   els.rulesTbody.innerHTML = "";
 
   const matched = [];
@@ -647,6 +681,7 @@ async function renderRulesTable() {
     matched.push(item);
   }
   const visibleItems = matched.slice(0, state.rulesRenderLimit);
+  const frag = document.createDocumentFragment();
 
   for (const item of visibleItems) {
 
@@ -720,7 +755,7 @@ async function renderRulesTable() {
     tr.appendChild(tdState);
     tr.appendChild(tdContent);
     tr.appendChild(tdOps);
-    els.rulesTbody.appendChild(tr);
+    frag.appendChild(tr);
   }
 
   if (matched.length > visibleItems.length) {
@@ -734,12 +769,13 @@ async function renderRulesTable() {
     moreBtn.textContent = `还有 ${matched.length - visibleItems.length} 条未显示 — 加载更多 (+300)`;
     moreBtn.addEventListener("click", () => {
       state.rulesRenderLimit += 300;
-      renderRulesTable();
+      renderRulesTable(false);
     });
     moreTd.appendChild(moreBtn);
     moreTr.appendChild(moreTd);
-    els.rulesTbody.appendChild(moreTr);
+    frag.appendChild(moreTr);
   }
+  els.rulesTbody.appendChild(frag);
 }
 
 function renderMarkdownPreview(text) {
@@ -769,8 +805,7 @@ async function switchMode(mode) {
 
 // Event bindings
 els.editor.addEventListener("input", () => {
-  updateLineNumbers();
-  updateHighlight();
+  scheduleVirtualRender();
   updateDirtyBadge();
   updateCursorPos();
   scheduleAutoValidate();
@@ -796,8 +831,7 @@ els.editor.addEventListener("keydown", (e) => {
     const end = els.editor.selectionEnd;
     els.editor.value = els.editor.value.slice(0, start) + "  " + els.editor.value.slice(end);
     els.editor.selectionStart = els.editor.selectionEnd = start + 2;
-    updateLineNumbers();
-    updateHighlight();
+    scheduleVirtualRender();
     updateDirtyBadge();
     scheduleAutoValidate();
   }
@@ -872,7 +906,7 @@ els.searchInput.addEventListener("keydown", async (e) => {
     for (const hit of data.results) {
       const div = document.createElement("div");
       div.className = "search-hit";
-      div.innerHTML = `<div class="search-hit-path">${hit.path}:${hit.line}</div><div class="muted">${hit.text.replace(/</g, "&lt;")}</div>`;
+      div.innerHTML = `<div class="search-hit-path">${escapeHtml(hit.path)}:${Number(hit.line)}</div><div class="muted">${escapeHtml(hit.text)}</div>`;
       div.addEventListener("click", () => {
         state.mode = "code";
         openFile(hit.path, hit.line);
@@ -884,31 +918,40 @@ els.searchInput.addEventListener("keydown", async (e) => {
   }
 });
 
-els.ruleFilter.addEventListener("input", renderRulesTable);
+let ruleFilterTimer = 0;
+els.ruleFilter.addEventListener("input", () => {
+  if (ruleFilterTimer) clearTimeout(ruleFilterTimer);
+  ruleFilterTimer = setTimeout(() => {
+    ruleFilterTimer = 0;
+    renderRulesTable(false);
+  }, 150);
+});
 document.getElementById("btn-rule-add").addEventListener("click", () => {
   const val = els.ruleNewInput.value.trim();
   if (!val || !state.currentPath) return;
   const base = els.editor.value.replace(/\n*$/, "");
   els.editor.value = (base ? base + "\n" : "") + val + "\n";
   els.ruleNewInput.value = "";
-  updateLineNumbers();
-  updateHighlight();
+  syncAndRenderEditor();
   updateDirtyBadge();
-  renderRulesTable();
+  renderRulesTable(true);
 });
 
 async function runDedup(sort) {
   if (!state.currentPath) return;
-  const data = await api("/api/rules/dedup", {
-    method: "POST",
-    body: JSON.stringify({ content: els.editor.value, sort }),
-  });
-  els.editor.value = data.content;
-  updateLineNumbers();
-  updateHighlight();
-  updateDirtyBadge();
-  await renderRulesTable();
-  setStatus(`已移除 ${data.removed} 条重复规则`, "ok");
+  try {
+    const data = await api("/api/rules/dedup", {
+      method: "POST",
+      body: JSON.stringify({ content: els.editor.value, sort }),
+    });
+    els.editor.value = data.content;
+    syncAndRenderEditor();
+    updateDirtyBadge();
+    await renderRulesTable(true);
+    setStatus(`已移除 ${data.removed} 条重复规则`, "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
 }
 document.getElementById("btn-rule-dedup").addEventListener("click", () => runDedup(false));
 document.getElementById("btn-rule-dedup-sort").addEventListener("click", () => runDedup(true));
@@ -1054,9 +1097,11 @@ async function openHistoryModal() {
           updateLineNumbers();
           updateDirtyBadge();
           applyValidation(res.validation);
-          if (state.mode === "rules") await renderRulesTable();
+          if (state.mode === "rules") await renderRulesTable(true);
           if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
-          await refreshGitStatus();
+          if (state.localWorkspaceEnabled && targetHost === "local") {
+            await refreshGitStatus();
+          }
           els.historyModal.classList.add("hidden");
           setStatus(`已恢复到快照 ${item.label}`, "ok");
         } catch (err) {
@@ -1089,7 +1134,12 @@ async function openHistoryModal() {
       els.historyList.appendChild(row);
     }
   } catch (err) {
-    els.historyList.innerHTML = `<div class="muted" style="padding:12px;color:var(--err);">${err.message}</div>`;
+    els.historyList.innerHTML = "";
+    const errDiv = document.createElement("div");
+    errDiv.className = "muted";
+    errDiv.style.cssText = "padding:12px;color:var(--err);";
+    errDiv.textContent = err.message;
+    els.historyList.appendChild(errDiv);
   }
 }
 
@@ -1221,7 +1271,7 @@ function renderHostsModalList() {
     const info = document.createElement("div");
     const isFile = h.target_type === "file";
     const typeTag = `<span class="host-type-tag ${isFile ? "tag-file" : ""}">${isFile ? "文件" : "目录"}</span>`;
-    info.innerHTML = `${typeTag}<strong>${h.name}</strong> <span class="muted">${h.username}@${h.host}:${h.port} · ${h.root_dir}</span>`;
+    info.innerHTML = `${typeTag}<strong>${escapeHtml(h.name)}</strong> <span class="muted">${escapeHtml(h.username)}@${escapeHtml(h.host)}:${Number(h.port)} · ${escapeHtml(h.root_dir)}</span>`;
 
     const ops = document.createElement("div");
     ops.className = "history-actions";
@@ -1392,11 +1442,11 @@ async function checkAppUpdate(force = false) {
     }
 
     if (data.has_update) {
-      els.updateSummary.innerHTML = `发现新版本：当前 <code>${data.current_short}</code> → 最新 <code>${data.latest_short}</code>（${data.repo}@${data.branch}）`;
+      els.updateSummary.innerHTML = `发现新版本：当前 <code>${escapeHtml(data.current_short)}</code> → 最新 <code>${escapeHtml(data.latest_short)}</code>（${escapeHtml(data.repo)}@${escapeHtml(data.branch)}）`;
     } else if (data.current_short === "unknown") {
-      els.updateSummary.innerHTML = `当前版本未知，远端最新：<code>${data.latest_short}</code>（${data.repo}@${data.branch}）`;
+      els.updateSummary.innerHTML = `当前版本未知，远端最新：<code>${escapeHtml(data.latest_short)}</code>（${escapeHtml(data.repo)}@${escapeHtml(data.branch)}）`;
     } else {
-      els.updateSummary.innerHTML = `已是最新版本：<code>${data.current_short}</code>（${data.repo}@${data.branch}）`;
+      els.updateSummary.innerHTML = `已是最新版本：<code>${escapeHtml(data.current_short)}</code>（${escapeHtml(data.repo)}@${escapeHtml(data.branch)}）`;
     }
 
     const commits = data.commits || [];
@@ -1404,7 +1454,7 @@ async function checkAppUpdate(force = false) {
       ? commits
           .map(
             (c) =>
-              `<div class="update-commit-item"><code>${c.short_sha}</code><span>${(c.message || "").replace(/</g, "&lt;")}</span></div>`
+              `<div class="update-commit-item"><code>${escapeHtml(c.short_sha)}</code><span>${escapeHtml(c.message || "")}</span></div>`
           )
           .join("")
       : '<div class="muted" style="padding:8px;">暂无提交记录</div>';
@@ -1498,8 +1548,7 @@ document.getElementById("btn-mobile-revert").addEventListener("click", async () 
   if (!isDirty()) return;
   if (!confirm("确定放弃当前未保存修改，还原到上次保存的内容吗？")) return;
   els.editor.value = state.savedContent;
-  updateLineNumbers();
-  updateHighlight();
+  syncAndRenderEditor();
   updateDirtyBadge();
   await validateCurrent();
   if (state.mode === "rules") await renderRulesTable();
@@ -1515,12 +1564,20 @@ if (window.visualViewport) {
 // In-file find & line jump
 let findMatches = [];
 let findIndex = -1;
+let findLastQuery = "";
+let findLastValue = "";
 
 function computeFindMatches(query) {
+  const val = els.editor.value;
+  if (query === findLastQuery && val === findLastValue) {
+    return;
+  }
+  findLastQuery = query;
+  findLastValue = val;
   findMatches = [];
   findIndex = -1;
   if (!query) return;
-  const haystack = els.editor.value.toLowerCase();
+  const haystack = val.toLowerCase();
   const needle = query.toLowerCase();
   let pos = 0;
   while (pos <= haystack.length) {
@@ -1531,37 +1588,43 @@ function computeFindMatches(query) {
   }
 }
 
-function selectFindMatch(idx, queryLen) {
+function countLineAtOffset(text, offset) {
+  let line = 1;
+  let idx = text.indexOf("\n");
+  while (idx !== -1 && idx < offset) {
+    line += 1;
+    idx = text.indexOf("\n", idx + 1);
+  }
+  return line;
+}
+
+function selectFindMatch(idx, queryLen, focusEditor = false) {
   if (!findMatches.length) {
     els.findCount.textContent = "0 / 0";
     return;
   }
   findIndex = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
   const start = findMatches[findIndex];
-  const lineNo = els.editor.value.slice(0, start).split("\n").length;
+  const lineNo = countLineAtOffset(els.editor.value, start);
   const lh = currentLineHeight || 20;
   els.editor.scrollTop = Math.max(0, (lineNo - 1) * lh - (els.editor.clientHeight || 400) / 3);
-  els.editor.focus();
+  if (focusEditor) els.editor.focus();
   els.editor.setSelectionRange(start, start + queryLen);
   renderVirtualEditor(true);
   updateCursorPos();
   els.findCount.textContent = `${findIndex + 1} / ${findMatches.length}`;
 }
 
-function runInFileFind(jump = true, step = 1) {
+function runInFileFind(jump = true, step = 1, focusEditor = false) {
   const q = els.findInput ? els.findInput.value : "";
   computeFindMatches(q);
-  if (!q) {
-    els.findCount.textContent = "0 / 0";
-    return;
-  }
-  if (!findMatches.length) {
+  if (!q || !findMatches.length) {
     els.findCount.textContent = "0 / 0";
     return;
   }
   if (jump) {
     const nextIdx = findIndex === -1 ? (step >= 0 ? 0 : findMatches.length - 1) : findIndex + step;
-    selectFindMatch(nextIdx, q.length);
+    selectFindMatch(nextIdx, q.length, focusEditor);
   } else {
     els.findCount.textContent = `${findMatches.length} 处`;
   }

@@ -8,6 +8,8 @@ import os
 import posixpath
 import re
 import stat
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,6 +26,22 @@ VALID_TARGET_TYPES = {"dir", "file"}
 MAX_REMOTE_TREE_DEPTH = 6
 MAX_REMOTE_TREE_ITEMS = 1500
 MAX_REMOTE_SEARCH_FILE_SIZE = 1024 * 1024
+DEFAULT_MAX_FILE_SIZE_MB = 10
+SFTP_POOL_TTL = 60.0
+SFTP_POOL_MAX_PER_KEY = 2
+_SFTP_POOL_LOCK = threading.Lock()
+_SFTP_POOL: dict[tuple[Any, ...], list[tuple[float, Any, Any]]] = {}
+
+
+def get_max_file_size_bytes() -> int:
+    raw = os.environ.get("MAX_FILE_SIZE_MB", "").strip()
+    if not raw:
+        return DEFAULT_MAX_FILE_SIZE_MB * 1024 * 1024
+    try:
+        val = int(raw)
+        return (val if val > 0 else DEFAULT_MAX_FILE_SIZE_MB) * 1024 * 1024
+    except ValueError:
+        return DEFAULT_MAX_FILE_SIZE_MB * 1024 * 1024
 
 
 def is_paramiko_available() -> bool:
@@ -205,6 +223,7 @@ def upsert_host(data_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
         credential_source = get_host_by_id(data_dir, copy_from_id)
     record = _normalize_host_payload(payload, existing=existing, credential_source=credential_source)
     if existing_idx is not None:
+        _evict_host_sessions(hosts[existing_idx])
         hosts[existing_idx] = record
     else:
         hosts.append(record)
@@ -216,9 +235,12 @@ def delete_host(data_dir: Path, host_id: str) -> None:
     if not HOST_ID_RE.fullmatch(host_id or ""):
         raise ValueError("非法的远程主机 ID")
     hosts = load_hosts_raw(data_dir)
+    removed = [h for h in hosts if h.get("id") == host_id]
     filtered = [h for h in hosts if h.get("id") != host_id]
     if len(filtered) == len(hosts):
         raise ValueError("指定的远程主机不存在")
+    for h in removed:
+        _evict_host_sessions(h)
     save_hosts_raw(data_dir, filtered)
 
 
@@ -307,55 +329,142 @@ def resolve_remote_path(root_dir: str, rel_path: str) -> tuple[str, str]:
     return candidate, cleaned
 
 
-@contextmanager
-def open_sftp_session(host_cfg: dict[str, Any], timeout: int = 10) -> Iterator[Any]:
-    pm = _require_paramiko()
-    client = pm.SSHClient()
-    client.set_missing_host_key_policy(pm.AutoAddPolicy())
-    connect_kwargs: dict[str, Any] = {
-        "hostname": host_cfg["host"],
-        "port": int(host_cfg.get("port", 22) or 22),
-        "username": host_cfg["username"],
-        "timeout": timeout,
-        "banner_timeout": timeout,
-        "auth_timeout": timeout,
-        "allow_agent": False,
-        "look_for_keys": False,
-    }
-    if host_cfg.get("auth_type") == "key":
-        key_path = str(Path(host_cfg.get("key_path", "")).expanduser())
-        if not Path(key_path).is_file():
-            raise ValueError(f"私钥文件不存在: {key_path}")
-        connect_kwargs["key_filename"] = key_path
-        if host_cfg.get("passphrase"):
-            connect_kwargs["passphrase"] = host_cfg["passphrase"]
-    else:
-        connect_kwargs["password"] = host_cfg.get("password", "")
+def _host_pool_key(host_cfg: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        host_cfg.get("host", ""),
+        int(host_cfg.get("port", 22) or 22),
+        host_cfg.get("username", ""),
+        host_cfg.get("auth_type", "password"),
+        host_cfg.get("password", ""),
+        host_cfg.get("key_path", ""),
+        host_cfg.get("passphrase", ""),
+    )
 
-    sftp = None
-    try:
-        client.connect(**connect_kwargs)
-        sftp = client.open_sftp()
-        yield sftp
-    except ValueError:
-        raise
-    except Exception as exc:
-        raise ValueError(f"SSH/SFTP 连接失败: {exc}") from exc
-    finally:
-        if sftp is not None:
-            try:
-                sftp.close()
-            except Exception:
-                pass
+
+def _close_session_pair(client: Any, sftp: Any) -> None:
+    if sftp is not None:
+        try:
+            sftp.close()
+        except Exception:
+            pass
+    if client is not None:
         try:
             client.close()
         except Exception:
             pass
 
 
+def _is_session_alive(client: Any, sftp: Any) -> bool:
+    if client is None or sftp is None:
+        return False
+    try:
+        transport = client.get_transport()
+        return transport is not None and transport.is_active()
+    except Exception:
+        return False
+
+
+def _evict_expired_sessions_locked(now: float) -> None:
+    empty_keys: list[tuple[Any, ...]] = []
+    for key, entries in _SFTP_POOL.items():
+        kept: list[tuple[float, Any, Any]] = []
+        for ts, client, sftp in entries:
+            if (now - ts) < SFTP_POOL_TTL and _is_session_alive(client, sftp):
+                kept.append((ts, client, sftp))
+            else:
+                _close_session_pair(client, sftp)
+        if kept:
+            _SFTP_POOL[key] = kept
+        else:
+            empty_keys.append(key)
+    for key in empty_keys:
+        _SFTP_POOL.pop(key, None)
+
+
+def _evict_host_sessions(host_cfg: dict[str, Any]) -> None:
+    key = _host_pool_key(host_cfg)
+    with _SFTP_POOL_LOCK:
+        entries = _SFTP_POOL.pop(key, [])
+    for _, client, sftp in entries:
+        _close_session_pair(client, sftp)
+
+
+@contextmanager
+def open_sftp_session(host_cfg: dict[str, Any], timeout: int = 10) -> Iterator[Any]:
+    pm = _require_paramiko()
+    key = _host_pool_key(host_cfg)
+    client = None
+    sftp = None
+    now = time.monotonic()
+
+    with _SFTP_POOL_LOCK:
+        _evict_expired_sessions_locked(now)
+        entries = _SFTP_POOL.get(key, [])
+        while entries:
+            _, cand_client, cand_sftp = entries.pop()
+            if _is_session_alive(cand_client, cand_sftp):
+                client = cand_client
+                sftp = cand_sftp
+                break
+            _close_session_pair(cand_client, cand_sftp)
+        if not entries:
+            _SFTP_POOL.pop(key, None)
+
+    if client is None or sftp is None:
+        client = pm.SSHClient()
+        client.set_missing_host_key_policy(pm.AutoAddPolicy())
+        connect_kwargs: dict[str, Any] = {
+            "hostname": host_cfg["host"],
+            "port": int(host_cfg.get("port", 22) or 22),
+            "username": host_cfg["username"],
+            "timeout": timeout,
+            "banner_timeout": timeout,
+            "auth_timeout": timeout,
+            "allow_agent": False,
+            "look_for_keys": False,
+        }
+        if host_cfg.get("auth_type") == "key":
+            key_path = str(Path(host_cfg.get("key_path", "")).expanduser())
+            if not Path(key_path).is_file():
+                raise ValueError(f"私钥文件不存在: {key_path}")
+            connect_kwargs["key_filename"] = key_path
+            if host_cfg.get("passphrase"):
+                connect_kwargs["passphrase"] = host_cfg["passphrase"]
+        else:
+            connect_kwargs["password"] = host_cfg.get("password", "")
+
+        try:
+            client.connect(**connect_kwargs)
+            sftp = client.open_sftp()
+        except ValueError:
+            _close_session_pair(client, sftp)
+            raise
+        except Exception as exc:
+            _close_session_pair(client, sftp)
+            raise ValueError(f"SSH/SFTP 连接失败: {exc}") from exc
+
+    healthy = True
+    try:
+        yield sftp
+    except Exception:
+        healthy = False
+        raise
+    finally:
+        if healthy and _is_session_alive(client, sftp):
+            with _SFTP_POOL_LOCK:
+                bucket = _SFTP_POOL.setdefault(key, [])
+                while len(bucket) >= SFTP_POOL_MAX_PER_KEY:
+                    _, old_client, old_sftp = bucket.pop(0)
+                    _close_session_pair(old_client, old_sftp)
+                bucket.append((time.monotonic(), client, sftp))
+        else:
+            _close_session_pair(client, sftp)
+
+
 def test_remote_host(host_cfg: dict[str, Any]) -> dict[str, Any]:
     target_type = host_cfg.get("target_type", "dir")
     root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    _evict_host_sessions(host_cfg)
     with open_sftp_session(host_cfg) as sftp:
         try:
             st = sftp.stat(root_dir)
@@ -484,6 +593,12 @@ def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]
             raise ValueError(f"远程文件不存在: {norm_rel}") from exc
         if stat.S_ISDIR(st.st_mode or 0):
             raise ValueError(f"目标路径是目录而非文件: {norm_rel}")
+        max_bytes = get_max_file_size_bytes()
+        file_size = int(st.st_size or 0)
+        if file_size > max_bytes:
+            raise ValueError(
+                f"远程文件过大（{file_size / (1024 * 1024):.1f} MB），超过编辑上限 {max_bytes // (1024 * 1024)} MB"
+            )
         with sftp.open(target, "rb") as fp:
             raw = fp.read()
         try:

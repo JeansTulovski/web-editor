@@ -229,6 +229,122 @@ class WebEditorTests(unittest.TestCase):
         self.assertFalse(app.is_allowed_file(Path("archive.tar.gz")))
         self.assertFalse(app.is_allowed_file(Path(".hidden")))
 
+    def test_local_workspace_guard_and_single_file_history_norm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp).resolve()
+            with patch.dict("os.environ", {"ENABLE_LOCAL_WORKSPACE": "false"}):
+                with self.assertRaises(ValueError):
+                    app._require_local_workspace_enabled()
+
+            saved = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "Single",
+                    "host": "192.168.1.2",
+                    "username": "root",
+                    "password": "pw",
+                    "target_type": "file",
+                    "root_dir": "/etc/mihomo/config.yaml",
+                },
+            )
+            norm_rel, target = app._normalize_rel_for_host(data_dir, "", host_id=saved["id"])
+            self.assertEqual(norm_rel, "config.yaml")
+            self.assertIsNone(target)
+
+    def test_remote_file_size_limit(self):
+        cfg = {
+            "id": "h1",
+            "host": "127.0.0.1",
+            "port": 22,
+            "username": "root",
+            "auth_type": "password",
+            "password": "pw",
+            "target_type": "file",
+            "root_dir": "/etc/big.yaml",
+        }
+
+        class BigFileSFTP:
+            def stat(self, _path):
+                return SimpleNamespace(st_mode=0o100644, st_size=11 * 1024 * 1024, st_mtime=100)
+
+        @contextmanager
+        def fake_session(_cfg):
+            yield BigFileSFTP()
+
+        with patch("remote_hosts.open_sftp_session", fake_session):
+            with patch.dict("os.environ", {"MAX_FILE_SIZE_MB": "10"}):
+                with self.assertRaises(ValueError) as ctx:
+                    remote_hosts.read_remote_file(cfg, "")
+                self.assertIn("超过编辑上限", str(ctx.exception))
+
+    def test_shell_validation_timeout_graceful(self):
+        with patch("shutil.which", return_value="/bin/sh"):
+            with patch("subprocess.run", side_effect=app.subprocess.TimeoutExpired(cmd=["sh", "-n"], timeout=5)):
+                res = app.validate_content("test.sh", "echo 1\n")
+                self.assertTrue(res["valid"])
+                self.assertTrue(res["warning"])
+                self.assertIn("超时", res["message"])
+
+    def test_sftp_pool_reuse_and_evict_on_test(self):
+        remote_hosts._SFTP_POOL.clear()
+        created = []
+
+        class FakeTransport:
+            def is_active(self):
+                return True
+
+        class FakeSFTP:
+            def __init__(self):
+                self.closed = False
+
+            def stat(self, _path):
+                return SimpleNamespace(st_mode=0o100644, st_size=10, st_mtime=100)
+
+            def close(self):
+                self.closed = True
+
+        class FakeSSHClient:
+            def __init__(self):
+                self.closed = False
+                self.sftp = FakeSFTP()
+                created.append(self)
+
+            def set_missing_host_key_policy(self, _policy):
+                pass
+
+            def connect(self, **_kwargs):
+                pass
+
+            def open_sftp(self):
+                return self.sftp
+
+            def get_transport(self):
+                return FakeTransport()
+
+            def close(self):
+                self.closed = True
+
+        fake_pm = SimpleNamespace(SSHClient=FakeSSHClient, AutoAddPolicy=lambda: object())
+        cfg = {
+            "host": "10.0.0.1",
+            "port": 22,
+            "username": "root",
+            "auth_type": "password",
+            "password": "pw",
+            "target_type": "file",
+            "root_dir": "/etc/a.yaml",
+        }
+        with patch("remote_hosts.paramiko", fake_pm):
+            with remote_hosts.open_sftp_session(cfg):
+                pass
+            with remote_hosts.open_sftp_session(cfg):
+                pass
+            self.assertEqual(len(created), 1)
+            remote_hosts.test_remote_host(cfg)
+            self.assertEqual(len(created), 2)
+            self.assertTrue(created[0].closed)
+        remote_hosts._SFTP_POOL.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -289,6 +289,11 @@ def _normalize_rel_for_host(root: Path, rel_path: str, host_id: str | None = Non
             raise ValueError("文件路径不能为空")
         return _ensure_not_history_path(root, target), target
     host_cfg = remote_hosts.get_host_by_id(root, host_id)
+    if host_cfg.get("target_type") == "file":
+        norm_rel = posixpath.basename(posixpath.normpath(host_cfg.get("root_dir", "/") or "/"))
+        if not norm_rel:
+            raise ValueError("远程文件路径无效")
+        return norm_rel, None
     _, norm_rel = remote_hosts.resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
     if not norm_rel:
         raise ValueError("文件路径不能为空")
@@ -475,7 +480,10 @@ def validate_content(path_str: str, content: str) -> dict[str, Any]:
             shell_bin = "sh" if shutil.which("sh") else ""
         if not shell_bin:
             return {"valid": True, "format": "shell", "warning": True, "message": "系统未安装 bash/sh，已跳过语法校验"}
-        proc = subprocess.run([shell_bin, "-n"], input=content or "", capture_output=True, text=True, timeout=5)
+        try:
+            proc = subprocess.run([shell_bin, "-n"], input=content or "", capture_output=True, text=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            return {"valid": True, "format": "shell", "warning": True, "message": "Shell 语法校验超时，已跳过"}
         if proc.returncode == 0:
             return {"valid": True, "format": "shell", "message": f"Shell ({shell_bin}) 语法校验通过"}
         err_text = (proc.stderr or proc.stdout or "Shell 语法错误").strip()
@@ -872,6 +880,9 @@ class EditorHandler(BaseHTTPRequestHandler):
 
     def _read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0") or "0")
+        max_body = remote_hosts.get_max_file_size_bytes() + 2 * 1024 * 1024
+        if length < 0 or length > max_body:
+            raise ValueError("请求体过大")
         raw = self.rfile.read(length) if length > 0 else b"{}"
         return json.loads(raw.decode("utf-8"))
 
@@ -929,11 +940,18 @@ class EditorHandler(BaseHTTPRequestHandler):
             host_id = (params.get("host") or ["local"])[0].strip() or "local"
             try:
                 if host_id == "local":
+                    _require_local_workspace_enabled()
                     target = resolve_safe_path(rel, root)
                     _ensure_not_history_path(root, target)
                     if not target.is_file():
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "文件不存在"})
                         return
+                    max_bytes = remote_hosts.get_max_file_size_bytes()
+                    file_size = target.stat().st_size
+                    if file_size > max_bytes:
+                        raise ValueError(
+                            f"文件过大（{file_size / (1024 * 1024):.1f} MB），超过编辑上限 {max_bytes // (1024 * 1024)} MB"
+                        )
                     content = target.read_text(encoding="utf-8")
                     norm_rel = rel
                 else:
@@ -1047,6 +1065,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                 host_id = str(body.get("host", "local")).strip() or "local"
                 content = str(body.get("content", ""))
                 if host_id == "local":
+                    _require_local_workspace_enabled()
                     if not rel:
                         raise ValueError("文件路径不能为空")
                     target = resolve_safe_path(rel, root)
@@ -1088,6 +1107,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                 if not rel:
                     raise ValueError("目录路径不能为空")
                 if host_id == "local":
+                    _require_local_workspace_enabled()
                     target = resolve_safe_path(rel, root)
                     _ensure_not_history_path(root, target)
                     target.mkdir(parents=True, exist_ok=True)
@@ -1204,11 +1224,21 @@ class EditorHandler(BaseHTTPRequestHandler):
         if not target.is_file():
             self.send_error(HTTPStatus.NOT_FOUND)
             return
+        st = target.stat()
+        etag = f'W/"{st.st_mtime_ns}-{st.st_size}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
         ctype, _ = mimetypes.guess_type(str(target))
         data = target.read_bytes()
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", f"{ctype or 'application/octet-stream'}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(data)
 

@@ -59,13 +59,32 @@
     return out;
   }
 
+  const YAML_VAL_RE =
+    /(\$\{[^}]+\}|"(?:\\.|[^"])*"|'(?:''|[^'])*'|\b(?:true|false|yes|no|on|off|null|~)\b|-?\d+(?:\.\d+)?(?=\s*(?:#|$))|#.*$)/gi;
+  const JSON_TOK_RE =
+    /("(?:\\.|[^"])*"\s*:|"(?:\\.|[^"])*"|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  const RULES_KV_VAL_RE =
+    /(\$\{[^}]+\}|"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\b(?:true|false)\b|\b\d+(?:\.\d+)?\b|#.*$)/gi;
+  const RULE_TYPES_RE =
+    /\b(DOMAIN-SUFFIX|DOMAIN-KEYWORD|DOMAIN-SET|DOMAIN|IP-CIDR6|IP-CIDR|IP-ASN|GEOIP|DST-PORT|SRC-PORT|SRC-IP-CIDR|PROCESS-NAME|PROCESS-PATH|USER-AGENT|URL-REGEX|RULE-SET|AND|OR|NOT|MATCH|FINAL|IN-PORT|NETWORK|PROTOCOL)\b/;
+  const POLICY_RE = /\b(DIRECT|REJECT|REJECT-DROP|PROXY|PASS|COMPATIBLE|no-resolve)\b/;
+  const RULES_LINE_TOK_RE = new RegExp(
+    `(${RULE_TYPES_RE.source}|${POLICY_RE.source}|"(?:\\\\.|[^"])*"|\\b\\d+(?:\\.\\d+){3}(?:/\\d+)?\\b|\\b\\d+\\b|#.*$|//.*$)`,
+    "g"
+  );
+  const MD_INLINE_RE = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
+  const SHELL_TOK_RE =
+    /(#.*$|"(?:\\.|[^"])*"|'[^']*'|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\b(?:if|then|else|elif|fi|for|in|do|done|while|case|esac|function|return|exit|export|local|echo|cd|mkdir|rm|cp|mv|cat|grep|sed|awk|curl)\b|\b\d+\b)/g;
+  const PYTHON_TOK_RE =
+    /(#.*$|"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\b(?:def|class|return|if|elif|else|for|while|in|try|except|finally|with|as|import|from|pass|break|continue|raise|yield|lambda|async|await|and|or|not|is)\b|\b(?:True|False|None)\b|\b\d+(?:\.\d+)?\b)/g;
+
   function highlightYamlValue(val) {
     const trimmed = val.trim();
     if (!trimmed) return escapeHtml(val);
     if (trimmed.startsWith("#")) return span("tok-comment", val);
     return highlightInlineTokens(
       val,
-      /(\$\{[^}]+\}|"(?:\\.|[^"])*"|'(?:''|[^'])*'|\b(?:true|false|yes|no|on|off|null|~)\b|-?\d+(?:\.\d+)?(?=\s*(?:#|$))|#.*$)/gi,
+      YAML_VAL_RE,
       (m) => {
         const t = m[0];
         if (t.startsWith("#")) return "tok-comment";
@@ -97,7 +116,7 @@
   function highlightJsonLine(line) {
     return highlightInlineTokens(
       line,
-      /("(?:\\.|[^"])*"\s*:|"(?:\\.|[^"])*"|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+      JSON_TOK_RE,
       (m) => {
         const t = m[0];
         if (t.startsWith('"') && t.endsWith(":")) return "tok-key";
@@ -107,10 +126,6 @@
       }
     );
   }
-
-  const RULE_TYPES_RE =
-    /\b(DOMAIN-SUFFIX|DOMAIN-KEYWORD|DOMAIN-SET|DOMAIN|IP-CIDR6|IP-CIDR|IP-ASN|GEOIP|DST-PORT|SRC-PORT|SRC-IP-CIDR|PROCESS-NAME|PROCESS-PATH|USER-AGENT|URL-REGEX|RULE-SET|AND|OR|NOT|MATCH|FINAL|IN-PORT|NETWORK|PROTOCOL)\b/;
-  const POLICY_RE = /\b(DIRECT|REJECT|REJECT-DROP|PROXY|PASS|COMPATIBLE|no-resolve)\b/;
 
   function highlightRulesLine(line) {
     if (/^\s*(?:#|\/\/|;)/.test(line)) return span("tok-comment", line);
@@ -123,7 +138,7 @@
         escapeHtml(kvMatch[2]) +
         highlightInlineTokens(
           kvMatch[3],
-          /(\$\{[^}]+\}|"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\b(?:true|false)\b|\b\d+(?:\.\d+)?\b|#.*$)/gi,
+          RULES_KV_VAL_RE,
           (m) => {
             const t = m[0];
             if (t.startsWith("#")) return "tok-comment";
@@ -138,10 +153,7 @@
 
     return highlightInlineTokens(
       line,
-      new RegExp(
-        `(${RULE_TYPES_RE.source}|${POLICY_RE.source}|"(?:\\\\.|[^"])*"|\\b\\d+(?:\\.\\d+){3}(?:/\\d+)?\\b|\\b\\d+\\b|#.*$|//.*$)`,
-        "g"
-      ),
+      RULES_LINE_TOK_RE,
       (m) => {
         const t = m[0];
         if (t.startsWith("#") || t.startsWith("//")) return "tok-comment";
@@ -166,7 +178,7 @@
   function highlightMarkdownInline(line) {
     return highlightInlineTokens(
       line,
-      /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g,
+      MD_INLINE_RE,
       (m) => {
         const t = m[0];
         if (t.startsWith("`")) return "tok-string";
@@ -180,7 +192,7 @@
     if (/^\s*#/.test(line)) return span("tok-comment", line);
     return highlightInlineTokens(
       line,
-      /(#.*$|"(?:\\.|[^"])*"|'[^']*'|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\b(?:if|then|else|elif|fi|for|in|do|done|while|case|esac|function|return|exit|export|local|echo|cd|mkdir|rm|cp|mv|cat|grep|sed|awk|curl)\b|\b\d+\b)/g,
+      SHELL_TOK_RE,
       (m) => {
         const t = m[0];
         if (t.startsWith("#")) return "tok-comment";
@@ -197,7 +209,7 @@
     if (/^\s*@[A-Za-z_][A-Za-z0-9_.]*/.test(line)) return span("tok-var", line);
     return highlightInlineTokens(
       line,
-      /(#.*$|"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\b(?:def|class|return|if|elif|else|for|while|in|try|except|finally|with|as|import|from|pass|break|continue|raise|yield|lambda|async|await|and|or|not|is)\b|\b(?:True|False|None)\b|\b\d+(?:\.\d+)?\b)/g,
+      PYTHON_TOK_RE,
       (m) => {
         const t = m[0];
         if (t.startsWith("#")) return "tok-comment";
