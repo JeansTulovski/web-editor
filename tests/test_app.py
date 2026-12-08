@@ -321,6 +321,38 @@ class WebEditorTests(unittest.TestCase):
             ]
             self.assertEqual(missing, [], f"Undefined names in {name}: {missing}")
 
+    def test_remote_tree_bfs_does_not_truncate_siblings(self):
+        import stat
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+
+        def make_attr(name, is_dir=False):
+            mode = stat.S_IFDIR if is_dir else stat.S_IFREG
+            return SimpleNamespace(filename=name, st_mode=mode, st_size=10, st_mtime=0)
+
+        fake_fs = {
+            "/root": [make_attr("openwrt", True), make_attr("tgbot", True), make_attr("note.txt", False)],
+            "/root/openwrt": [make_attr(f"f{i:04d}.conf", False) for i in range(2000)],
+            "/root/tgbot": [make_attr("bot.py", False)],
+        }
+
+        class FakeSftp:
+            def listdir_attr(self, path):
+                return fake_fs[path]
+
+        @contextmanager
+        def fake_session(_cfg):
+            yield FakeSftp()
+
+        cfg = {"target_type": "dir", "root_dir": "/root"}
+        with patch.object(remote_hosts, "open_sftp_session", fake_session):
+            tree = remote_hosts.build_remote_file_tree(cfg, set(), lambda _p: True)
+
+        names = [item["name"] for item in tree]
+        self.assertEqual(names, ["openwrt", "tgbot", "note.txt"])
+        tgbot_node = next(item for item in tree if item["name"] == "tgbot")
+        self.assertEqual([c["name"] for c in tgbot_node["children"]], ["bot.py"])
+
     def test_remote_file_size_limit(self):
         cfg = {
             "id": "h1",

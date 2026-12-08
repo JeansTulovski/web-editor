@@ -11,6 +11,7 @@ import stat
 import threading
 import time
 import uuid
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -25,6 +26,7 @@ HOST_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 VALID_TARGET_TYPES = {"dir", "file"}
 MAX_REMOTE_TREE_DEPTH = 6
 MAX_REMOTE_TREE_ITEMS = 1500
+MAX_REMOTE_DIR_CHILDREN = 300
 MAX_REMOTE_TREE_SECONDS = 8.0
 MAX_REMOTE_SEARCH_FILE_SIZE = 1024 * 1024
 DEFAULT_MAX_FILE_SIZE_MB = 10
@@ -526,62 +528,71 @@ def build_remote_file_tree(
                 }
             ]
     ignore_paths = set(_parse_ignore_paths(host_cfg.get("ignore_paths")))
-    counter = {"count": 0}
+    root_items: list[dict[str, Any]] = []
+    count = 0
     deadline = time.monotonic() + MAX_REMOTE_TREE_SECONDS
-
-    def _walk(sftp: Any, cur_dir: str, rel_prefix: str, depth: int) -> list[dict[str, Any]]:
-        if depth > MAX_REMOTE_TREE_DEPTH or counter["count"] >= MAX_REMOTE_TREE_ITEMS:
-            return []
-        if depth > 0 and time.monotonic() > deadline:
-            return []
-        try:
-            attrs = sftp.listdir_attr(cur_dir)
-        except OSError as exc:
-            if depth == 0:
-                raise ValueError(f"无法读取远程目录 {cur_dir}: {exc}") from exc
-            return []
-
-        attrs.sort(key=lambda a: (not stat.S_ISDIR(a.st_mode or 0), a.filename.lower()))
-        items: list[dict[str, Any]] = []
-        for attr in attrs:
-            if counter["count"] >= MAX_REMOTE_TREE_ITEMS:
-                break
-            if depth > 0 and time.monotonic() > deadline:
-                break
-            name = attr.filename
-            if name in {".", ".."}:
-                continue
-            rel = f"{rel_prefix}/{name}" if rel_prefix else name
-            if _is_ignored_remote_entry(name, rel, ignore_names, ignore_paths):
-                continue
-            full = posixpath.join(cur_dir, name)
-            mode = attr.st_mode or 0
-            if stat.S_ISDIR(mode):
-                counter["count"] += 1
-                items.append(
-                    {
-                        "name": name,
-                        "path": rel,
-                        "type": "dir",
-                        "children": _walk(sftp, full, rel, depth + 1),
-                    }
-                )
-            elif stat.S_ISREG(mode) and is_allowed_file_fn(Path(name)):
-                counter["count"] += 1
-                items.append(
-                    {
-                        "name": name,
-                        "path": rel,
-                        "type": "file",
-                        "ext": Path(name).suffix.lower(),
-                        "size": int(attr.st_size or 0),
-                        "mtime": int(attr.st_mtime or 0),
-                    }
-                )
-        return items
+    queue: deque[tuple[str, str, int, list[dict[str, Any]]]] = deque([(root_dir, "", 0, root_items)])
 
     with open_sftp_session(host_cfg) as sftp:
-        return _walk(sftp, root_dir, "", 0)
+        while queue:
+            cur_dir, rel_prefix, depth, target_list = queue.popleft()
+            if depth > MAX_REMOTE_TREE_DEPTH:
+                continue
+            if depth > 0 and (count >= MAX_REMOTE_TREE_ITEMS or time.monotonic() > deadline):
+                continue
+            try:
+                attrs = sftp.listdir_attr(cur_dir)
+            except OSError as exc:
+                if depth == 0:
+                    raise ValueError(f"无法读取远程目录 {cur_dir}: {exc}") from exc
+                continue
+
+            attrs.sort(key=lambda a: (not stat.S_ISDIR(a.st_mode or 0), a.filename.lower()))
+            per_dir = 0
+            for attr in attrs:
+                if depth > 0 and (
+                    count >= MAX_REMOTE_TREE_ITEMS
+                    or per_dir >= MAX_REMOTE_DIR_CHILDREN
+                    or time.monotonic() > deadline
+                ):
+                    break
+                name = attr.filename
+                if name in {".", ".."}:
+                    continue
+                rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                if _is_ignored_remote_entry(name, rel, ignore_names, ignore_paths):
+                    continue
+                full = posixpath.join(cur_dir, name)
+                mode = attr.st_mode or 0
+                if stat.S_ISDIR(mode):
+                    count += 1
+                    per_dir += 1
+                    children: list[dict[str, Any]] = []
+                    target_list.append(
+                        {
+                            "name": name,
+                            "path": rel,
+                            "type": "dir",
+                            "children": children,
+                        }
+                    )
+                    if depth < MAX_REMOTE_TREE_DEPTH:
+                        queue.append((full, rel, depth + 1, children))
+                elif stat.S_ISREG(mode) and is_allowed_file_fn(Path(name)):
+                    count += 1
+                    per_dir += 1
+                    target_list.append(
+                        {
+                            "name": name,
+                            "path": rel,
+                            "type": "file",
+                            "ext": Path(name).suffix.lower(),
+                            "size": int(attr.st_size or 0),
+                            "mtime": int(attr.st_mtime or 0),
+                        }
+                    )
+
+    return root_items
 
 
 def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]:
