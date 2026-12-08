@@ -1,5 +1,5 @@
 import { PINNED_HOST_VALUE, state, els, api, setStatus, isDirty, updateDirtyBadge, updateMobileFabPosition, showPane, setMobileSidebar, escapeHtml } from "./state.js";
-import { syncAndRenderEditor, resetUndoHistory, pushUndoState, syncCommittedSnapshot, updateCursorPos, scheduleVirtualRender, runInFileFind, renderVirtualEditor, updateLineNumbers } from "./editor.js";
+import { syncAndRenderEditor, resetUndoHistory, pushUndoState, syncCommittedSnapshot, updateCursorPos, scheduleVirtualRender, runInFileFind, renderVirtualEditor, updateLineNumbers, getCurrentLineHeight } from "./editor.js";
 import { renderRulesTable, renderMarkdownPreview, switchMode } from "./rules.js";
 import { refreshHosts } from "./hosts.js";
 import { refreshGitStatus } from "./modals.js";
@@ -297,7 +297,7 @@ export function jumpToLine(lineNum) {
   for (let i = 0; i < clampedLine - 1; i += 1) {
     offset += lines[i].length + 1;
   }
-  const lh = currentLineHeight || 20;
+  const lh = getCurrentLineHeight() || 20;
   const scroller = els.codeWrapper || els.editor;
   const targetScroll = Math.max(0, (clampedLine - 1) * lh - (scroller.clientHeight || 400) / 3);
   scroller.scrollTop = targetScroll;

@@ -370,10 +370,15 @@ export function applyIndent(outdent = false) {
   scheduleAutoValidate();
 }
 
+const MIN_FONT_SIZE = 10;
 const MAX_FONT_SIZE = 22;
 const DEFAULT_FONT_SIZE = 13;
 let currentFontSize = DEFAULT_FONT_SIZE;
 let currentLineHeight = Math.round(DEFAULT_FONT_SIZE * 1.55);
+
+export function getCurrentLineHeight() {
+  return currentLineHeight;
+}
 
 export function applyEditorFontSize(size) {
   const clamped = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(size)));
@@ -385,13 +390,6 @@ export function applyEditorFontSize(size) {
   localStorage.setItem("editor-font-size", String(clamped));
   renderVirtualEditor(true);
 }
-
-const savedFontSize = Number(localStorage.getItem("editor-font-size"));
-applyEditorFontSize(Number.isFinite(savedFontSize) && savedFontSize >= MIN_FONT_SIZE ? savedFontSize : DEFAULT_FONT_SIZE);
-
-document.getElementById("btn-font-dec").addEventListener("click", () => applyEditorFontSize(currentFontSize - 1));
-document.getElementById("btn-font-inc").addEventListener("click", () => applyEditorFontSize(currentFontSize + 1));
-els.btnFontReset.addEventListener("click", () => applyEditorFontSize(DEFAULT_FONT_SIZE));
 
 let pinchStartDist = 0;
 let pinchStartSize = DEFAULT_FONT_SIZE;
@@ -492,6 +490,12 @@ export function openFindBar() {
 
 
 export function bindEditorEvents() {
+  const savedFontSize = Number(localStorage.getItem("editor-font-size"));
+  applyEditorFontSize(Number.isFinite(savedFontSize) && savedFontSize >= MIN_FONT_SIZE ? savedFontSize : DEFAULT_FONT_SIZE);
+
+  document.getElementById("btn-font-dec").addEventListener("click", () => applyEditorFontSize(currentFontSize - 1));
+  document.getElementById("btn-font-inc").addEventListener("click", () => applyEditorFontSize(currentFontSize + 1));
+  els.btnFontReset.addEventListener("click", () => applyEditorFontSize(DEFAULT_FONT_SIZE));
 
 // Event bindings
 els.editor.addEventListener("input", () => {

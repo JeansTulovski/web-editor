@@ -1,5 +1,5 @@
 import { PINNED_HOST_VALUE, state } from "./state.js";
-import { bindEditorEvents, applyEditorFontSize } from "./editor.js";
+import { bindEditorEvents } from "./editor.js";
 import { bindRulesEvents } from "./rules.js";
 import { bindFileEvents, refreshFiles, openFile } from "./files.js";
 import { bindHostEvents, refreshHosts } from "./hosts.js";
@@ -10,8 +10,6 @@ bindRulesEvents();
 bindFileEvents();
 bindHostEvents();
 bindModalEvents();
-
-applyEditorFontSize(Number(localStorage.getItem("editor-font-size") || 13), false);
 
 // Init
 refreshHosts(true).then(async () => {
