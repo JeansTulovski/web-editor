@@ -3,6 +3,7 @@ import { syncAndRenderEditor, resetUndoHistory, pushUndoState, syncCommittedSnap
 import { renderRulesTable, renderMarkdownPreview, switchMode } from "./rules.js";
 import { refreshHosts } from "./hosts.js";
 import { refreshGitStatus } from "./modals.js";
+import { showConfirm, showPrompt } from "./dialog.js";
 
 let autoValidateTimer = 0;
 export function scheduleAutoValidate() {
@@ -251,7 +252,15 @@ export async function openFile(path, targetLine = null, hostOverride = null) {
     setStatus("请先选择或添加远程主机", "warn");
     return;
   }
-  if (isDirty() && !confirm("当前文件有未保存修改，确定切换吗？")) return;
+  if (isDirty()) {
+    const ok = await showConfirm({
+      title: "未保存修改",
+      message: "当前文件有未保存修改，确定切换文件吗？",
+      confirmText: "放弃并切换",
+      danger: true,
+    });
+    if (!ok) return;
+  }
   try {
     const data = await api(`/api/file?path=${encodeURIComponent(path)}&host=${encodeURIComponent(targetHost)}`);
     state.activeFileHost = targetHost;
@@ -365,7 +374,12 @@ document.getElementById("btn-new-file").addEventListener("click", async () => {
     setStatus("请先选择或添加远程主机", "warn");
     return;
   }
-  const path = prompt("输入新文件相对路径（例如 rules/direct.list 或 config.yaml）：");
+  const path = await showPrompt({
+    title: "新建文件",
+    message: "输入新文件相对路径：",
+    placeholder: "例如 rules/direct.list 或 config.yaml",
+    confirmText: "创建",
+  });
   if (!path) return;
   try {
     await api("/api/file", { method: "POST", body: JSON.stringify({ host: state.currentHost, path: path.trim(), content: "" }) });
@@ -381,7 +395,12 @@ document.getElementById("btn-new-dir").addEventListener("click", async () => {
     setStatus("请先选择或添加远程主机", "warn");
     return;
   }
-  const path = prompt("输入新目录相对路径（例如 rules）：");
+  const path = await showPrompt({
+    title: "新建目录",
+    message: "输入新目录相对路径：",
+    placeholder: "例如 rules",
+    confirmText: "创建",
+  });
   if (!path) return;
   try {
     await api("/api/mkdir", { method: "POST", body: JSON.stringify({ host: state.currentHost, path: path.trim() }) });

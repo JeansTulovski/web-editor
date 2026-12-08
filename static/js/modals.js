@@ -3,6 +3,7 @@ import { syncAndRenderEditor, pushUndoState, syncCommittedSnapshot, updateLineNu
 import { validateCurrent, applyValidation } from "./files.js";
 import { renderRulesTable, renderMarkdownPreview } from "./rules.js";
 import { computeLineDiff, buildDiffBlocks, computeInlineDiffPair } from "./diff.js";
+import { showConfirm } from "./dialog.js";
 
 export async function refreshGitStatus() {
   try {
@@ -82,10 +83,9 @@ function renderInlineEscaped(parts, markClass) {
   );
 }
 
-function renderDiffRowsHtml(ops, isHunkStartSet) {
+function renderDiffRowsHtml(ops) {
   const htmlParts = [];
   let i = 0;
-  let hunkIdx = 0;
 
   while (i < ops.length) {
     const op = ops[i];
@@ -102,27 +102,30 @@ function renderDiffRowsHtml(ops, isHunkStartSet) {
         const cur = ops[delStart + d];
         const inline = pairInline ? computeInlineDiffPair(cur.text, ops[addStart + d].text) : null;
         const codeHtml = inline ? renderInlineEscaped(inline.oldParts, "diff-inline-del") : escapeHtml(cur.text) || "\u200b";
-        const hunkAttr = d === 0 && isHunkStartSet.has(cur) ? ` data-hunk-idx="${hunkIdx++}"` : "";
+        const groupAttr = cur.hunkId !== undefined ? ` data-hunk-group="${cur.hunkId}"` : "";
+        const hunkAttr = cur.hunkStart !== undefined ? ` data-hunk-idx="${cur.hunkStart}"` : "";
         htmlParts.push(
-          `<div class="diff-row diff-row-del"${hunkAttr}><span class="diff-ln diff-ln-old">${cur.oldLine ?? ""}</span><span class="diff-ln diff-ln-new"></span><span class="diff-sign">-</span><span class="diff-code">${codeHtml}</span></div>`
+          `<div class="diff-row diff-row-del"${groupAttr}${hunkAttr}><span class="diff-ln diff-ln-old">${cur.oldLine ?? ""}</span><span class="diff-ln diff-ln-new"></span><span class="diff-sign">-</span><span class="diff-code">${codeHtml}</span></div>`
         );
       }
       for (let a = 0; a < addCount; a++) {
         const cur = ops[addStart + a];
         const inline = pairInline ? computeInlineDiffPair(ops[delStart + a].text, cur.text) : null;
         const codeHtml = inline ? renderInlineEscaped(inline.newParts, "diff-inline-add") : escapeHtml(cur.text) || "\u200b";
-        const hunkAttr = delCount === 0 && a === 0 && isHunkStartSet.has(cur) ? ` data-hunk-idx="${hunkIdx++}"` : "";
+        const groupAttr = cur.hunkId !== undefined ? ` data-hunk-group="${cur.hunkId}"` : "";
+        const hunkAttr = cur.hunkStart !== undefined ? ` data-hunk-idx="${cur.hunkStart}"` : "";
         htmlParts.push(
-          `<div class="diff-row diff-row-add"${hunkAttr}><span class="diff-ln diff-ln-old"></span><span class="diff-ln diff-ln-new">${cur.newLine ?? ""}</span><span class="diff-sign">+</span><span class="diff-code">${codeHtml}</span></div>`
+          `<div class="diff-row diff-row-add"${groupAttr}${hunkAttr}><span class="diff-ln diff-ln-old"></span><span class="diff-ln diff-ln-new">${cur.newLine ?? ""}</span><span class="diff-sign">+</span><span class="diff-code">${codeHtml}</span></div>`
         );
       }
       continue;
     }
 
     if (op.type === "add") {
-      const hunkAttr = isHunkStartSet.has(op) ? ` data-hunk-idx="${hunkIdx++}"` : "";
+      const groupAttr = op.hunkId !== undefined ? ` data-hunk-group="${op.hunkId}"` : "";
+      const hunkAttr = op.hunkStart !== undefined ? ` data-hunk-idx="${op.hunkStart}"` : "";
       htmlParts.push(
-        `<div class="diff-row diff-row-add"${hunkAttr}><span class="diff-ln diff-ln-old"></span><span class="diff-ln diff-ln-new">${op.newLine ?? ""}</span><span class="diff-sign">+</span><span class="diff-code">${escapeHtml(op.text) || "\u200b"}</span></div>`
+        `<div class="diff-row diff-row-add"${groupAttr}${hunkAttr}><span class="diff-ln diff-ln-old"></span><span class="diff-ln diff-ln-new">${op.newLine ?? ""}</span><span class="diff-sign">+</span><span class="diff-code">${escapeHtml(op.text) || "\u200b"}</span></div>`
       );
       i += 1;
       continue;
@@ -134,7 +137,7 @@ function renderDiffRowsHtml(ops, isHunkStartSet) {
     i += 1;
   }
 
-  return { html: htmlParts.join(""), hunkCount: hunkIdx };
+  return htmlParts.join("");
 }
 
 function updateHunkCounter() {
@@ -150,15 +153,18 @@ function updateHunkCounter() {
   els.btnHistoryNextHunk.disabled = false;
 }
 
+function highlightHunkGroup(hunkIdx) {
+  els.historyPreview.querySelectorAll(".diff-hunk-active").forEach((el) => el.classList.remove("diff-hunk-active"));
+  els.historyPreview.querySelectorAll(`[data-hunk-group="${hunkIdx}"]`).forEach((el) => el.classList.add("diff-hunk-active"));
+}
+
 function jumpToHunk(nextIdx) {
   if (!historyState.hunkCount) return;
   const wrapped = ((nextIdx % historyState.hunkCount) + historyState.hunkCount) % historyState.hunkCount;
   historyState.hunkIndex = wrapped;
-  const prevActive = els.historyPreview.querySelector(".diff-hunk-active");
-  if (prevActive) prevActive.classList.remove("diff-hunk-active");
+  highlightHunkGroup(wrapped);
   const target = els.historyPreview.querySelector(`[data-hunk-idx="${wrapped}"]`);
   if (target) {
-    target.classList.add("diff-hunk-active");
     target.scrollIntoView({ block: "center" });
   }
   updateHunkCounter();
@@ -242,15 +248,20 @@ async function renderSelectedHistory() {
       els.historyDiffStats.innerHTML = `<span class="diff-stat-add">+${added}</span><span class="diff-stat-del">-${removed}</span>`;
     }
 
-    const hunkStarts = new Set();
+    let nextHunkId = 0;
     for (let i = 0; i < ops.length; i++) {
-      if (ops[i].type !== "equal" && (i === 0 || ops[i - 1].type === "equal")) {
-        hunkStarts.add(ops[i]);
+      if (ops[i].type !== "equal") {
+        if (i === 0 || ops[i - 1].type === "equal") {
+          ops[i].hunkStart = nextHunkId;
+          ops[i].hunkId = nextHunkId;
+          nextHunkId += 1;
+        } else {
+          ops[i].hunkId = nextHunkId - 1;
+        }
       }
     }
 
     const blocks = buildDiffBlocks(ops, 3, historyState.foldContext);
-    let totalHunks = 0;
     const chunks = [];
     for (const block of blocks) {
       if (block.kind === "collapsed" && !historyState.expandedBlocks.has(block.blockIndex)) {
@@ -259,9 +270,7 @@ async function renderSelectedHistory() {
         );
         continue;
       }
-      const { html, hunkCount } = renderDiffRowsHtml(block.ops, hunkStarts);
-      chunks.push(html);
-      totalHunks += hunkCount;
+      chunks.push(renderDiffRowsHtml(block.ops));
     }
 
     els.historyPreview.innerHTML = chunks.join("") || '<div class="muted" style="padding:16px;">文件内容为空</div>';
@@ -273,12 +282,11 @@ async function renderSelectedHistory() {
       });
     });
 
-    historyState.hunkCount = totalHunks;
-    historyState.hunkIndex = totalHunks > 0 ? 0 : -1;
+    historyState.hunkCount = nextHunkId;
+    historyState.hunkIndex = nextHunkId > 0 ? 0 : -1;
     updateHunkCounter();
-    if (totalHunks > 0) {
-      const firstHunk = els.historyPreview.querySelector('[data-hunk-idx="0"]');
-      if (firstHunk) firstHunk.classList.add("diff-hunk-active");
+    if (nextHunkId > 0) {
+      highlightHunkGroup(0);
     }
   } catch (err) {
     els.historyPreview.innerHTML = `<div class="muted" style="padding:16px;color:var(--err);">${escapeHtml(err.message)}</div>`;
@@ -287,7 +295,12 @@ async function renderSelectedHistory() {
 
 async function restoreSnapshot(item) {
   const extra = isDirty() ? "\n当前编辑器有未保存修改，将被覆盖。" : "";
-  if (!confirm(`确定将 ${state.currentPath} 恢复到 ${item.label} 吗？${extra}`)) return;
+  const ok = await showConfirm({
+    title: "恢复历史版本",
+    message: `确定将 ${state.currentPath} 恢复到 ${item.label} 吗？${extra}`,
+    confirmText: "恢复",
+  });
+  if (!ok) return;
   try {
     const res = await api("/api/history/restore", {
       method: "POST",
@@ -390,7 +403,13 @@ function renderHistoryList() {
     btnDelete.addEventListener("click", async (e) => {
       e.stopPropagation();
       if (item.locked) return;
-      if (!confirm(`确定彻底删除快照 ${item.label} 吗？删除后无法恢复。`)) return;
+      const ok = await showConfirm({
+        title: "删除历史快照",
+        message: `确定彻底删除快照 ${item.label} 吗？删除后无法恢复。`,
+        confirmText: "彻底删除",
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(
           `/api/history?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(historyState.targetHost)}`,
@@ -566,7 +585,13 @@ els.btnHistoryClear.addEventListener("click", async () => {
   const msg = lockedCount
     ? `确定清空 ${state.currentPath} 的全部未锁定历史快照吗？已锁定的 ${lockedCount} 个版本将被保留。`
     : `确定彻底清空 ${state.currentPath} 的全部历史快照吗？删除后无法恢复。`;
-  if (!confirm(msg)) return;
+  const ok = await showConfirm({
+    title: "清空历史快照",
+    message: msg,
+    confirmText: "清空全部",
+    danger: true,
+  });
+  if (!ok) return;
   try {
     const res = await api(
       `/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(state.activeFileHost || state.currentHost)}`,

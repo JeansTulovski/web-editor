@@ -392,6 +392,27 @@ body.light .btn-system.has-update { color: #b45309; }
 .git-info, .git-log { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
 
 .modal-card-wide { width: min(680px, 94vw); }
+.modal-dialog { z-index: 80; }
+.modal-card-dialog { width: min(420px, 92vw); }
+.app-dialog-message {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.app-dialog-input {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 13px;
+  outline: none;
+}
+.app-dialog-input:focus { border-color: var(--primary); }
 .modal-card-history {
   width: min(1080px, 94vw);
   height: min(82vh, 760px);

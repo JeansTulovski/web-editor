@@ -323,6 +323,23 @@
     </div>
   </div>
 
+  <div id="app-dialog-modal" class="modal modal-dialog hidden">
+    <div class="modal-card modal-card-dialog">
+      <div class="modal-header">
+        <h3 id="app-dialog-title" style="margin:0;">确认操作</h3>
+        <button id="btn-app-dialog-close" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="app-dialog-message" class="app-dialog-message"></div>
+        <input id="app-dialog-input" class="app-dialog-input hidden" type="text" autocomplete="off">
+      </div>
+      <div class="modal-footer">
+        <button id="btn-app-dialog-cancel" class="btn" type="button">取消</button>
+        <button id="btn-app-dialog-ok" class="btn btn-primary" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/highlight.js"></script>
   <script type="module" src="/js/main.js"></script>
 </body>

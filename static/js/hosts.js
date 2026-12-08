@@ -2,6 +2,7 @@ import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, isDirty, upd
 import { refreshFiles, openFile } from "./files.js";
 import { updateLineNumbers } from "./editor.js";
 import { refreshGitStatus } from "./modals.js";
+import { showConfirm } from "./dialog.js";
 
 export async function refreshHosts(preferPinned = false) {
   try {
@@ -208,7 +209,13 @@ export function renderHostsModalList() {
         h.target_type === "file"
           ? `确定移除快捷文件「${h.name}」吗？（仅删除配置，不删除远程文件）`
           : `确定删除远程主机「${h.name}」吗？（仅删除配置，不删除远程文件）`;
-      if (!confirm(msg)) return;
+      const ok = await showConfirm({
+        title: "删除远程主机",
+        message: msg,
+        confirmText: "删除",
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(`/api/hosts?id=${encodeURIComponent(h.id)}`, { method: "DELETE" });
         if (state.activeFileHost === h.id || state.currentHost === h.id) {
@@ -249,9 +256,17 @@ export function bindHostEvents() {
 els.hostSelect.addEventListener("change", async () => {
   const nextHost = els.hostSelect.value;
   const editingDirFile = state.activeFileHost && state.activeFileHost === state.currentHost;
-  if (editingDirFile && isDirty() && !confirm("当前文件有未保存修改，确定切换目录吗？")) {
-    els.hostSelect.value = state.currentHost;
-    return;
+  if (editingDirFile && isDirty()) {
+    const ok = await showConfirm({
+      title: "未保存修改",
+      message: "当前文件有未保存修改，确定切换目录吗？",
+      confirmText: "放弃并切换",
+      danger: true,
+    });
+    if (!ok) {
+      els.hostSelect.value = state.currentHost;
+      return;
+    }
   }
   state.currentHost = nextHost;
   if (nextHost) localStorage.setItem("editor-last-host", nextHost);

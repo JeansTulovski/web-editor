@@ -1,4 +1,5 @@
 import { state, els, setStatus, isDirty, updateDirtyBadge, updateMobileFabPosition } from "./state.js";
+import { showConfirm, showPrompt } from "./dialog.js";
 import { saveCurrentFile, scheduleAutoValidate, jumpToLine, validateCurrent, refreshFiles, formatCurrent } from "./files.js";
 import { switchMode, renderRulesTable, renderMarkdownPreview } from "./rules.js";
 import { refreshGitStatus } from "./modals.js";
@@ -589,7 +590,13 @@ els.codePane.addEventListener("touchcancel", stopPinchTracking, { passive: true 
 document.getElementById("btn-mobile-save").addEventListener("click", saveCurrentFile);
 document.getElementById("btn-mobile-revert").addEventListener("click", async () => {
   if (!isDirty()) return;
-  if (!confirm("确定放弃当前未保存修改，还原到上次保存的内容吗？")) return;
+  const ok = await showConfirm({
+    title: "放弃未保存修改",
+    message: "确定放弃当前未保存修改，还原到上次保存的内容吗？",
+    confirmText: "放弃修改",
+    danger: true,
+  });
+  if (!ok) return;
   pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
   els.editor.value = state.savedContent;
   syncCommittedSnapshot();
@@ -635,10 +642,15 @@ document.getElementById("btn-jump-bottom").addEventListener("click", () => {
   if (!state.currentPath) return;
   jumpToLine(state.editorLines.length);
 });
-els.statusCursor.addEventListener("click", () => {
+els.statusCursor.addEventListener("click", async () => {
   if (!state.currentPath) return;
   const total = state.editorLines.length || 1;
-  const raw = prompt(`跳转到行号（1 - ${total}）：`);
+  const raw = await showPrompt({
+    title: "跳转到行",
+    message: `请输入行号（1 - ${total}）：`,
+    placeholder: "例如 120",
+    confirmText: "跳转",
+  });
   if (!raw) return;
   const lineNum = Number(raw.trim());
   if (!Number.isFinite(lineNum) || lineNum < 1) return;
