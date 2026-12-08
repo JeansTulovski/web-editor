@@ -1,0 +1,158 @@
+export const PINNED_HOST_VALUE = "__pinned__";
+
+export const state = {
+  tree: [],
+  localWorkspaceEnabled: false,
+  currentHost: "",
+  activeFileHost: "",
+  hosts: [],
+  currentPath: "",
+  savedContent: "",
+  mode: "code",
+  expandedDirs: new Set(),
+  diagnostics: new Map(),
+  editorLines: [""],
+  maxLineCols: 0,
+  virtualRange: { start: -1, end: -1 },
+  rulesRenderLimit: 300,
+  rulesCache: { content: null, analysis: null },
+  undoStack: [],
+  redoStack: [],
+};
+
+export function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export const els = {
+  fileTree: document.getElementById("file-tree"),
+  searchBox: document.querySelector(".search-box"),
+  searchInput: document.getElementById("global-search"),
+  searchResults: document.getElementById("search-results"),
+  workspaceRoot: document.getElementById("workspace-root"),
+  currentPath: document.getElementById("current-path"),
+  dirtyBadge: document.getElementById("dirty-badge"),
+  emptyState: document.getElementById("empty-state"),
+  codePane: document.getElementById("code-pane"),
+  codeWrapper: document.querySelector(".code-wrapper"),
+  codeStage: document.querySelector(".code-stage"),
+  rulesPane: document.getElementById("rules-pane"),
+  previewPane: document.getElementById("preview-pane"),
+  editor: document.getElementById("code-editor"),
+  codeHighlight: document.getElementById("code-highlight"),
+  lineNumbers: document.getElementById("line-numbers"),
+  statusValidation: document.getElementById("status-validation"),
+  statusCursor: document.getElementById("status-cursor"),
+  ruleFilter: document.getElementById("rule-filter"),
+  ruleNewInput: document.getElementById("rule-new-input"),
+  rulesSummary: document.getElementById("rules-summary"),
+  rulesTbody: document.getElementById("rules-tbody"),
+  mdPreview: document.getElementById("md-preview"),
+  gitBadge: document.getElementById("git-badge"),
+  btnGit: document.getElementById("btn-git"),
+  gitModal: document.getElementById("git-modal"),
+  gitInfo: document.getElementById("git-info"),
+  gitMessage: document.getElementById("git-message"),
+  gitPullFirst: document.getElementById("git-pull-first"),
+  gitLog: document.getElementById("git-log"),
+  historyModal: document.getElementById("history-modal"),
+  historyPath: document.getElementById("history-path"),
+  historyList: document.getElementById("history-list"),
+  historyPreviewWrap: document.getElementById("history-preview-wrap"),
+  historyPreviewTitle: document.getElementById("history-preview-title"),
+  historyPreview: document.getElementById("history-preview"),
+  btnHistoryClear: document.getElementById("btn-history-clear"),
+  hostSelect: document.getElementById("host-select"),
+  hostsModal: document.getElementById("hosts-modal"),
+  hostsList: document.getElementById("hosts-list"),
+  hostForm: document.getElementById("host-form"),
+  hostId: document.getElementById("host-id"),
+  hostCopyFromId: document.getElementById("host-copy-from-id"),
+  hostName: document.getElementById("host-name"),
+  hostIp: document.getElementById("host-ip"),
+  hostPort: document.getElementById("host-port"),
+  hostUser: document.getElementById("host-acct"),
+  hostAuthType: document.getElementById("host-auth-type"),
+  hostTargetType: document.getElementById("host-target-type"),
+  hostRootLabel: document.getElementById("host-root-label"),
+  hostRootDir: document.getElementById("host-root-dir"),
+  hostIgnoreRow: document.getElementById("host-ignore-row"),
+  hostPasswordRow: document.getElementById("host-password-row"),
+  hostPassword: document.getElementById("host-cred"),
+  hostKeyFields: document.getElementById("host-key-fields"),
+  hostKeyPath: document.getElementById("host-key-path"),
+  hostPassphrase: document.getElementById("host-key-cred"),
+  hostIgnorePaths: document.getElementById("host-ignore-paths"),
+  hostTestMsg: document.getElementById("host-test-msg"),
+  btnHostSave: document.getElementById("btn-host-save"),
+  btnHostSaveCopy: document.getElementById("btn-host-save-copy"),
+  btnUpdate: document.getElementById("btn-update"),
+  updateDot: document.getElementById("update-dot"),
+  updateModal: document.getElementById("update-modal"),
+  updateSummary: document.getElementById("update-summary"),
+  updateCommits: document.getElementById("update-commits"),
+  updateCmd: document.getElementById("update-cmd"),
+  sidebar: document.querySelector(".sidebar"),
+  sidebarBackdrop: document.getElementById("sidebar-backdrop"),
+  btnFontReset: document.getElementById("btn-font-reset"),
+  mobileFabGroup: document.getElementById("mobile-fab-group"),
+  findBar: document.getElementById("find-bar"),
+  findInput: document.getElementById("find-input"),
+  findCount: document.getElementById("find-count"),
+  btnUndo: document.getElementById("btn-undo"),
+};
+
+export async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+export function setStatus(msg, level = "ok") {
+  els.statusValidation.textContent = msg;
+  els.statusValidation.className = `status-msg ${level}`;
+}
+
+export function isDirty() {
+  return Boolean(state.currentPath) && els.editor.value !== state.savedContent;
+}
+
+export function updateMobileFabPosition() {
+  if (!els.mobileFabGroup || !window.visualViewport) return;
+  const vv = window.visualViewport;
+  const kbOffset = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
+  els.mobileFabGroup.style.bottom = kbOffset > 50 ? `${Math.round(kbOffset + 12)}px` : "";
+}
+
+export function updateDirtyBadge() {
+  const dirty = isDirty();
+  els.dirtyBadge.classList.toggle("hidden", !dirty);
+  if (els.mobileFabGroup) {
+    els.mobileFabGroup.classList.toggle("hidden", !dirty);
+    if (dirty) updateMobileFabPosition();
+  }
+}
+
+export function showPane(mode) {
+  els.emptyState.classList.toggle("hidden", mode !== "empty");
+  els.codePane.classList.toggle("hidden", mode !== "code");
+  els.rulesPane.classList.toggle("hidden", mode !== "rules");
+  els.previewPane.classList.toggle("hidden", mode !== "preview");
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === mode);
+  });
+}
+
+export function setMobileSidebar(open) {
+  if (els.sidebar) els.sidebar.classList.toggle("open", open);
+  if (els.sidebarBackdrop) els.sidebarBackdrop.classList.toggle("hidden", !open);
+}

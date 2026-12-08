@@ -1,0 +1,346 @@
+import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, isDirty, updateDirtyBadge, showPane } from "./state.js";
+import { refreshFiles, openFile } from "./files.js";
+import { updateLineNumbers } from "./editor.js";
+import { refreshGitStatus } from "./modals.js";
+
+export async function refreshHosts(preferPinned = false) {
+  try {
+    const data = await api("/api/hosts");
+    state.hosts = data.hosts || [];
+    state.localWorkspaceEnabled = Boolean(data.local_workspace_enabled);
+    els.btnGit.classList.toggle("hidden", !state.localWorkspaceEnabled);
+
+    const fileHosts = state.hosts.filter((h) => h.target_type === "file");
+    const dirHosts = state.hosts.filter((h) => h.target_type !== "file");
+    els.hostSelect.innerHTML = "";
+    if (fileHosts.length > 0) {
+      const pinnedOpt = document.createElement("option");
+      pinnedOpt.value = PINNED_HOST_VALUE;
+      pinnedOpt.textContent = `⭐ 快捷文件 (${fileHosts.length})`;
+      els.hostSelect.appendChild(pinnedOpt);
+    }
+    if (state.localWorkspaceEnabled) {
+      const localOpt = document.createElement("option");
+      localOpt.value = "local";
+      localOpt.textContent = "本地工作区";
+      els.hostSelect.appendChild(localOpt);
+    }
+    for (const h of dirHosts) {
+      const opt = document.createElement("option");
+      opt.value = h.id;
+      opt.textContent = `🌐 ${h.name} (${h.host})`;
+      els.hostSelect.appendChild(opt);
+    }
+    els.hostSelect.classList.remove("hidden");
+    if (!fileHosts.length && !state.localWorkspaceEnabled && !dirHosts.length) {
+      const emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "请先添加远程主机";
+      els.hostSelect.appendChild(emptyOpt);
+    }
+
+    const isValidChoice = (id) =>
+      (id === PINNED_HOST_VALUE && fileHosts.length > 0) ||
+      (id === "local" && state.localWorkspaceEnabled) ||
+      (id && dirHosts.some((h) => h.id === id));
+
+    const lastSaved = localStorage.getItem("editor-last-host") || "";
+    if (preferPinned && fileHosts.length > 0) {
+      state.currentHost = PINNED_HOST_VALUE;
+      els.hostSelect.value = PINNED_HOST_VALUE;
+    } else if (isValidChoice(state.currentHost)) {
+      els.hostSelect.value = state.currentHost;
+    } else if (isValidChoice(lastSaved)) {
+      state.currentHost = lastSaved;
+      els.hostSelect.value = lastSaved;
+    } else if (fileHosts.length) {
+      state.currentHost = PINNED_HOST_VALUE;
+      els.hostSelect.value = PINNED_HOST_VALUE;
+    } else if (dirHosts.length) {
+      state.currentHost = dirHosts[0].id;
+      els.hostSelect.value = state.currentHost;
+    } else if (state.localWorkspaceEnabled) {
+      state.currentHost = "local";
+      els.hostSelect.value = "local";
+    } else {
+      state.currentHost = "";
+      els.hostSelect.value = "";
+    }
+    if (state.currentHost) {
+      localStorage.setItem("editor-last-host", state.currentHost);
+    }
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+}
+
+
+export function toggleHostAuthFields() {
+  const isKey = els.hostAuthType.value === "key";
+  els.hostPasswordRow.classList.toggle("hidden", isKey);
+  els.hostKeyFields.classList.toggle("hidden", !isKey);
+}
+
+export function toggleHostTargetFields() {
+  const isFile = els.hostTargetType && els.hostTargetType.value === "file";
+  if (els.hostRootLabel) {
+    els.hostRootLabel.textContent = isFile ? "远程文件路径" : "远程目录";
+  }
+  if (els.hostRootDir) {
+    els.hostRootDir.placeholder = isFile ? "/etc/openclash/config.yaml" : "/etc/openclash";
+  }
+  if (els.hostIgnoreRow) {
+    els.hostIgnoreRow.classList.toggle("hidden", isFile);
+  }
+}
+
+export function resetHostForm() {
+  els.hostId.value = "";
+  if (els.hostCopyFromId) els.hostCopyFromId.value = "";
+  els.hostName.value = "";
+  els.hostIp.value = "";
+  els.hostPort.value = "22";
+  els.hostUser.value = "";
+  if (els.hostTargetType) els.hostTargetType.value = "dir";
+  els.hostRootDir.value = "/etc";
+  els.hostAuthType.value = "password";
+  els.hostPassword.value = "";
+  els.hostKeyPath.value = "";
+  els.hostPassphrase.value = "";
+  els.hostIgnorePaths.value = "";
+  els.hostTestMsg.classList.add("hidden");
+  if (els.btnHostSave) els.btnHostSave.textContent = "保存主机";
+  if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.add("hidden");
+  toggleHostAuthFields();
+  toggleHostTargetFields();
+}
+
+export function fillHostFormFromRecord(h, asCopy = false) {
+  els.hostId.value = asCopy ? "" : h.id;
+  if (els.hostCopyFromId) els.hostCopyFromId.value = asCopy ? h.id : "";
+  els.hostName.value = asCopy ? `${h.name} - 副本` : h.name;
+  els.hostIp.value = h.host;
+  els.hostPort.value = String(h.port);
+  els.hostUser.value = h.username;
+  els.hostAuthType.value = h.auth_type || "password";
+  if (els.hostTargetType) els.hostTargetType.value = h.target_type === "file" ? "file" : "dir";
+  els.hostRootDir.value = h.root_dir || "/";
+  els.hostPassword.value = "";
+  els.hostKeyPath.value = h.key_path || "";
+  els.hostPassphrase.value = "";
+  els.hostIgnorePaths.value = (h.ignore_paths || []).join(", ");
+  if (asCopy) {
+    els.hostTestMsg.textContent = `正在基于「${h.name}」复制，留空凭据将自动继承原值`;
+    els.hostTestMsg.style.color = "var(--muted)";
+    els.hostTestMsg.classList.remove("hidden");
+    if (els.btnHostSave) els.btnHostSave.textContent = "保存为新主机";
+    if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.add("hidden");
+  } else {
+    els.hostTestMsg.classList.add("hidden");
+    if (els.btnHostSave) els.btnHostSave.textContent = "保存主机";
+    if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.remove("hidden");
+  }
+  toggleHostAuthFields();
+  toggleHostTargetFields();
+}
+
+export function collectHostPayload(overrides = {}) {
+  const targetType = els.hostTargetType ? els.hostTargetType.value : "dir";
+  return {
+    id: overrides.id !== undefined ? overrides.id : els.hostId.value.trim(),
+    copy_from_id:
+      overrides.copy_from_id !== undefined
+        ? overrides.copy_from_id
+        : els.hostCopyFromId
+        ? els.hostCopyFromId.value.trim()
+        : "",
+    name: els.hostName.value.trim(),
+    host: els.hostIp.value.trim(),
+    port: Number(els.hostPort.value || 22),
+    username: els.hostUser.value.trim(),
+    auth_type: els.hostAuthType.value,
+    password: els.hostPassword.value,
+    key_path: els.hostKeyPath.value.trim(),
+    passphrase: els.hostPassphrase.value,
+    target_type: targetType,
+    root_dir: els.hostRootDir.value.trim() || "/",
+    ignore_paths: targetType === "file" ? "" : els.hostIgnorePaths.value.trim(),
+  };
+}
+
+export function renderHostsModalList() {
+  els.hostsList.innerHTML = "";
+  if (!state.hosts.length) {
+    els.hostsList.innerHTML = '<div class="muted" style="padding:8px;">暂无远程主机，请在下方添加。</div>';
+    return;
+  }
+  for (const h of state.hosts) {
+    const row = document.createElement("div");
+    row.className = "host-item";
+
+    const info = document.createElement("div");
+    const isFile = h.target_type === "file";
+    const typeTag = `<span class="host-type-tag ${isFile ? "tag-file" : ""}">${isFile ? "文件" : "目录"}</span>`;
+    info.innerHTML = `${typeTag}<strong>${escapeHtml(h.name)}</strong> <span class="muted">${escapeHtml(h.username)}@${escapeHtml(h.host)}:${Number(h.port)} · ${escapeHtml(h.root_dir)}</span>`;
+
+    const ops = document.createElement("div");
+    ops.className = "history-actions";
+
+    const btnEdit = document.createElement("button");
+    btnEdit.type = "button";
+    btnEdit.className = "btn";
+    btnEdit.textContent = "编辑";
+    btnEdit.addEventListener("click", () => fillHostFormFromRecord(h, false));
+
+    const btnCopy = document.createElement("button");
+    btnCopy.type = "button";
+    btnCopy.className = "btn";
+    btnCopy.textContent = "复制";
+    btnCopy.title = "复制为新主机/快捷文件（保留原条）";
+    btnCopy.addEventListener("click", () => fillHostFormFromRecord(h, true));
+
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "btn btn-danger";
+    btnDel.textContent = "删除";
+    btnDel.addEventListener("click", async () => {
+      const msg =
+        h.target_type === "file"
+          ? `确定移除快捷文件「${h.name}」吗？（仅删除配置，不删除远程文件）`
+          : `确定删除远程主机「${h.name}」吗？（仅删除配置，不删除远程文件）`;
+      if (!confirm(msg)) return;
+      try {
+        await api(`/api/hosts?id=${encodeURIComponent(h.id)}`, { method: "DELETE" });
+        if (state.activeFileHost === h.id || state.currentHost === h.id) {
+          if (state.currentHost === h.id) state.currentHost = "";
+          if (state.activeFileHost === h.id) {
+            state.activeFileHost = "";
+            state.currentPath = "";
+            state.savedContent = "";
+            state.diagnostics = new Map();
+            els.editor.value = "";
+            updateLineNumbers();
+            els.currentPath.textContent = "未选择文件";
+            showPane("empty");
+          }
+        }
+        await refreshHosts();
+        renderHostsModalList();
+        await refreshFiles();
+        setStatus(`已删除主机 ${h.name}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    });
+
+    ops.appendChild(btnEdit);
+    ops.appendChild(btnCopy);
+    ops.appendChild(btnDel);
+    row.appendChild(info);
+    row.appendChild(ops);
+    els.hostsList.appendChild(row);
+  }
+}
+
+
+export function bindHostEvents() {
+// Host switching & management modal
+
+els.hostSelect.addEventListener("change", async () => {
+  const nextHost = els.hostSelect.value;
+  const editingDirFile = state.activeFileHost && state.activeFileHost === state.currentHost;
+  if (editingDirFile && isDirty() && !confirm("当前文件有未保存修改，确定切换目录吗？")) {
+    els.hostSelect.value = state.currentHost;
+    return;
+  }
+  state.currentHost = nextHost;
+  if (nextHost) localStorage.setItem("editor-last-host", nextHost);
+  state.expandedDirs.clear();
+  els.searchResults.classList.add("hidden");
+  if (editingDirFile) {
+    state.activeFileHost = "";
+    state.currentPath = "";
+    state.savedContent = "";
+    els.editor.value = "";
+    els.currentPath.textContent = "未选择文件";
+    updateDirtyBadge();
+    showPane("empty");
+  }
+  try {
+    await refreshFiles();
+    setStatus(nextHost === "local" ? "已切换到本地工作区" : "已切换目录工作区", "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
+
+document.getElementById("btn-hosts").addEventListener("click", async () => {
+  await refreshHosts();
+  renderHostsModalList();
+  resetHostForm();
+  els.hostsModal.classList.remove("hidden");
+});
+document.getElementById("btn-hosts-close").addEventListener("click", () => els.hostsModal.classList.add("hidden"));
+els.hostsModal.addEventListener("click", (e) => {
+  if (e.target === els.hostsModal) els.hostsModal.classList.add("hidden");
+});
+els.hostAuthType.addEventListener("change", toggleHostAuthFields);
+if (els.hostTargetType) els.hostTargetType.addEventListener("change", toggleHostTargetFields);
+document.getElementById("btn-host-reset").addEventListener("click", resetHostForm);
+
+document.getElementById("btn-host-test").addEventListener("click", async () => {
+  els.hostTestMsg.textContent = "正在测试连接...";
+  els.hostTestMsg.className = "muted";
+  els.hostTestMsg.classList.remove("hidden");
+  try {
+    const res = await api("/api/hosts/test", {
+      method: "POST",
+      body: JSON.stringify(collectHostPayload()),
+    });
+    els.hostTestMsg.textContent = res.message || "连接成功";
+    els.hostTestMsg.style.color = "var(--ok)";
+  } catch (err) {
+    els.hostTestMsg.textContent = err.message;
+    els.hostTestMsg.style.color = "var(--err)";
+  }
+});
+
+document.getElementById("btn-host-save").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/hosts", {
+      method: "POST",
+      body: JSON.stringify(collectHostPayload()),
+    });
+    await refreshHosts();
+    await refreshFiles();
+    renderHostsModalList();
+    resetHostForm();
+    setStatus(`已保存主机 ${res.host.name}`, "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+});
+
+if (els.btnHostSaveCopy) {
+  els.btnHostSaveCopy.addEventListener("click", async () => {
+    const sourceId = els.hostId.value.trim();
+    if (!sourceId) return;
+    try {
+      const res = await api("/api/hosts", {
+        method: "POST",
+        body: JSON.stringify(collectHostPayload({ id: "", copy_from_id: sourceId })),
+      });
+      await refreshHosts();
+      await refreshFiles();
+      renderHostsModalList();
+      resetHostForm();
+      setStatus(`已另存为新主机 ${res.host.name}`, "ok");
+    } catch (err) {
+      setStatus(err.message, "err");
+    }
+  });
+}
+
+// Version update checker
+
+}

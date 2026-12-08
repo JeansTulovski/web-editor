@@ -12,6 +12,9 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY app.py /app/app.py
+COPY workspace.py /app/workspace.py
+COPY content_tools.py /app/content_tools.py
+COPY git_update.py /app/git_update.py
 COPY remote_hosts.py /app/remote_hosts.py
 COPY static /app/static
 COPY VERSION /app/VERSION
