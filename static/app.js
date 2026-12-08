@@ -1043,6 +1043,75 @@ function applyBlockComment(mode = "toggle") {
   setStatus(action === "comment" ? `已批量注释 ${changed} 行` : `已批量取消注释 ${changed} 行`, "ok");
 }
 
+function applyIndent(outdent = false) {
+  const text = els.editor.value;
+  const start = els.editor.selectionStart || 0;
+  const end = els.editor.selectionEnd || 0;
+  const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const effectiveEnd = end > start && text[end - 1] === "\n" ? end - 1 : end;
+  let lineEnd = text.indexOf("\n", effectiveEnd);
+  if (lineEnd === -1) lineEnd = text.length;
+
+  const isSinglePartial = !outdent && !text.slice(start, end).includes("\n") && !(start === lineStart && end === lineEnd && end > start);
+  if (isSinglePartial) {
+    pushUndoState(text, start, end);
+    els.editor.value = text.slice(0, start) + "  " + text.slice(end);
+    els.editor.setSelectionRange(start + 2, start + 2);
+  } else {
+    const blockLines = text.slice(lineStart, lineEnd).split("\n");
+    let nextStart = lineStart;
+    let nextEnd = lineEnd;
+
+    if (!outdent) {
+      const hasNonEmpty = blockLines.some((l) => l.trim().length > 0);
+      const updated = blockLines.map((line) => (hasNonEmpty && !line.trim() ? line : `  ${line}`));
+      const newBlock = updated.join("\n");
+      pushUndoState(text, start, end);
+      els.editor.value = text.slice(0, lineStart) + newBlock + text.slice(lineEnd);
+      nextEnd = lineStart + newBlock.length;
+    } else {
+      let changed = 0;
+      let firstRemoved = 0;
+      const updated = blockLines.map((line, idx) => {
+        let removed = 0;
+        let nextLine = line;
+        if (line.startsWith("\t")) {
+          removed = 1;
+          nextLine = line.slice(1);
+        } else {
+          const m = line.match(/^ {1,2}/);
+          if (m) {
+            removed = m[0].length;
+            nextLine = line.slice(removed);
+          }
+        }
+        if (removed > 0) changed += 1;
+        if (idx === 0) firstRemoved = removed;
+        return nextLine;
+      });
+      if (changed === 0) return;
+      const newBlock = updated.join("\n");
+      pushUndoState(text, start, end);
+      els.editor.value = text.slice(0, lineStart) + newBlock + text.slice(lineEnd);
+      if (start === end) {
+        nextStart = Math.max(lineStart, start - firstRemoved);
+        nextEnd = nextStart;
+      } else {
+        nextEnd = lineStart + newBlock.length;
+      }
+    }
+
+    els.editor.setSelectionRange(nextStart, nextEnd);
+  }
+
+  saveEditorSelection();
+  syncCommittedSnapshot();
+  syncAndRenderEditor();
+  updateDirtyBadge();
+  updateCursorPos();
+  scheduleAutoValidate();
+}
+
 // Event bindings
 els.editor.addEventListener("input", () => {
   const now = Date.now();
@@ -1082,15 +1151,7 @@ let scrollVirtualRaf = 0;
 els.editor.addEventListener("keydown", (e) => {
   if (e.key === "Tab") {
     e.preventDefault();
-    const start = els.editor.selectionStart;
-    const end = els.editor.selectionEnd;
-    pushUndoState(els.editor.value, start, end);
-    els.editor.value = els.editor.value.slice(0, start) + "  " + els.editor.value.slice(end);
-    els.editor.selectionStart = els.editor.selectionEnd = start + 2;
-    syncCommittedSnapshot();
-    scheduleVirtualRender();
-    updateDirtyBadge();
-    scheduleAutoValidate();
+    applyIndent(e.shiftKey);
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
