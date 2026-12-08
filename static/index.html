@@ -167,7 +167,7 @@
   </div>
 
   <div id="history-modal" class="modal hidden">
-    <div class="modal-card modal-card-wide">
+    <div class="modal-card modal-card-history">
       <div class="modal-header">
         <div>
           <h3 style="margin:0;">历史版本</h3>
@@ -175,17 +175,46 @@
         </div>
         <button id="btn-history-close" class="icon-btn">✕</button>
       </div>
-      <div class="modal-body">
-        <div id="history-list" class="history-list"></div>
-        <div id="history-preview-wrap" class="hidden">
-          <div class="history-preview-header">
-            <span id="history-preview-title" class="field-label"></span>
+      <div class="modal-body history-split">
+        <div class="history-sidebar">
+          <div id="history-list" class="history-list"></div>
+        </div>
+        <div id="history-preview-wrap" class="history-main hidden">
+          <div class="history-preview-toolbar">
+            <div class="history-toolbar-top">
+              <div class="history-toolbar-title-group">
+                <span id="history-preview-title" class="history-preview-title"></span>
+                <span id="history-diff-stats" class="history-diff-stats"></span>
+              </div>
+              <div class="history-toolbar-actions">
+                <button id="btn-history-lock-current" class="btn btn-sm" type="button">锁定</button>
+                <button id="btn-history-restore-current" class="btn btn-sm btn-primary" type="button">恢复此版本</button>
+              </div>
+            </div>
+            <div class="history-toolbar-controls">
+              <div class="seg-group">
+                <button id="btn-history-mode-diff" class="seg-btn active" type="button">差异对比</button>
+                <button id="btn-history-mode-full" class="seg-btn" type="button">完整源码</button>
+              </div>
+              <div id="history-diff-controls" class="history-diff-controls">
+                <div class="seg-group">
+                  <button id="btn-history-cmp-current" class="seg-btn active" type="button">对比当前</button>
+                  <button id="btn-history-cmp-prev" class="seg-btn" type="button">对比上一版</button>
+                </div>
+                <button id="btn-history-fold" class="btn btn-sm active" type="button">仅看改动</button>
+                <div class="history-hunk-nav">
+                  <button id="btn-history-prev-hunk" class="btn btn-sm" type="button" title="上一处改动">↑</button>
+                  <span id="history-hunk-counter" class="history-hunk-counter">0/0</span>
+                  <button id="btn-history-next-hunk" class="btn btn-sm" type="button" title="下一处改动">↓</button>
+                </div>
+              </div>
+            </div>
           </div>
-          <pre id="history-preview" class="history-preview"></pre>
+          <div id="history-preview" class="history-preview"></div>
         </div>
       </div>
       <div class="modal-footer" style="justify-content: space-between;">
-        <span class="muted">每次保存前自动快照，恢复前也会自动备份当前内容</span>
+        <span class="muted">每次保存前自动快照，锁定版本不会被自动淘汰或清空</span>
         <div style="display:flex;gap:8px;">
           <button id="btn-history-clear" class="btn btn-danger hidden">清空全部</button>
           <button id="btn-history-close-footer" class="btn">关闭</button>

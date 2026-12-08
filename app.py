@@ -37,6 +37,7 @@ create_history_snapshot_from_content = workspace.create_history_snapshot_from_co
 list_history_snapshots = workspace.list_history_snapshots
 read_history_snapshot = workspace.read_history_snapshot
 restore_history_snapshot = workspace.restore_history_snapshot
+set_history_snapshot_lock = workspace.set_history_snapshot_lock
 delete_history_snapshot = workspace.delete_history_snapshot
 is_allowed_file = workspace.is_allowed_file
 build_file_tree = workspace.build_file_tree
@@ -307,6 +308,16 @@ class EditorHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, restore_history_snapshot(root, rel, version, host_id=host_id))
                 return
 
+            if parsed.path == "/api/history/lock":
+                rel = str(body.get("path", "")).strip()
+                version = str(body.get("version", "")).strip()
+                host_id = str(body.get("host", "local")).strip() or "local"
+                locked = bool(body.get("locked", True))
+                if not rel or not version:
+                    raise ValueError("文件路径和版本标识不能为空")
+                self._send_json(HTTPStatus.OK, set_history_snapshot_lock(root, rel, version, locked, host_id=host_id))
+                return
+
             if parsed.path == "/api/mkdir":
                 rel = str(body.get("path", "")).strip()
                 host_id = str(body.get("host", "local")).strip() or "local"
@@ -386,8 +397,8 @@ class EditorHandler(BaseHTTPRequestHandler):
             version = (params.get("version") or [""])[0].strip() or None
             host_id = (params.get("host") or ["local"])[0].strip() or "local"
             try:
-                deleted = delete_history_snapshot(root, rel, version=version, host_id=host_id)
-                self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted})
+                deleted, skipped_locked = delete_history_snapshot(root, rel, version=version, host_id=host_id)
+                self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted, "skipped_locked": skipped_locked})
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return

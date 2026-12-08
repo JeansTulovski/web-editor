@@ -251,6 +251,47 @@ class WebEditorTests(unittest.TestCase):
             self.assertEqual(norm_rel, "config.yaml")
             self.assertIsNone(target)
 
+    def test_history_snapshot_locking_and_clear_protection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp).resolve()
+            with patch.dict("os.environ", {"ENABLE_LOCAL_WORKSPACE": "true", "HISTORY_MAX_VERSIONS": "2"}):
+                target = data_dir / "services.yaml"
+                target.write_text("v1\n", encoding="utf-8")
+                v1 = app.create_history_snapshot(data_dir, target, new_content="v2\n")
+                self.assertIsNotNone(v1)
+                target.write_text("v2\n", encoding="utf-8")
+                v2 = app.create_history_snapshot(data_dir, target, new_content="v3\n")
+                self.assertIsNotNone(v2)
+
+                app.set_history_snapshot_lock(data_dir, "services.yaml", v1, True)
+                versions = app.list_history_snapshots(data_dir, "services.yaml")
+                lock_map = {item["version"]: item["locked"] for item in versions}
+                self.assertTrue(lock_map[v1])
+                self.assertFalse(lock_map[v2])
+
+                # Creating more snapshots than HISTORY_MAX_VERSIONS=2 must keep locked v1
+                target.write_text("v3\n", encoding="utf-8")
+                v3 = app.create_history_snapshot(data_dir, target, new_content="v4\n")
+                target.write_text("v4\n", encoding="utf-8")
+                v4 = app.create_history_snapshot(data_dir, target, new_content="v5\n")
+                after_prune = {item["version"] for item in app.list_history_snapshots(data_dir, "services.yaml")}
+                self.assertIn(v1, after_prune)
+                self.assertIn(v3, after_prune)
+                self.assertIn(v4, after_prune)
+                self.assertNotIn(v2, after_prune)
+
+                # Single delete on locked version must fail
+                with self.assertRaises(ValueError):
+                    app.delete_history_snapshot(data_dir, "services.yaml", version=v1)
+
+                # Clear all must skip locked v1 and delete unlocked v3, v4
+                deleted, skipped = app.delete_history_snapshot(data_dir, "services.yaml", version=None)
+                self.assertEqual(deleted, 2)
+                self.assertEqual(skipped, 1)
+                remaining = app.list_history_snapshots(data_dir, "services.yaml")
+                self.assertEqual([item["version"] for item in remaining], [v1])
+                self.assertTrue(remaining[0]["locked"])
+
     def test_remote_file_size_limit(self):
         cfg = {
             "id": "h1",

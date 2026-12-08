@@ -2,6 +2,7 @@ import { state, els, api, setStatus, escapeHtml, updateDirtyBadge, isDirty } fro
 import { syncAndRenderEditor, pushUndoState, syncCommittedSnapshot, updateLineNumbers } from "./editor.js";
 import { validateCurrent, applyValidation } from "./files.js";
 import { renderRulesTable, renderMarkdownPreview } from "./rules.js";
+import { computeLineDiff, buildDiffBlocks, computeInlineDiffPair } from "./diff.js";
 
 export async function refreshGitStatus() {
   try {
@@ -45,6 +46,124 @@ export function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const historyState = {
+  versions: [],
+  targetHost: "local",
+  selectedVersion: null,
+  cache: new Map(),
+  viewMode: "diff",
+  compareTarget: "current",
+  foldContext: true,
+  expandedBlocks: new Set(),
+  hunkCount: 0,
+  hunkIndex: -1,
+};
+
+function getSelectedHistoryItem() {
+  return historyState.versions.find((v) => v.version === historyState.selectedVersion) || null;
+}
+
+async function fetchSnapshotContent(version) {
+  if (historyState.cache.has(version)) {
+    return historyState.cache.get(version);
+  }
+  const res = await api(
+    `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(version)}&host=${encodeURIComponent(historyState.targetHost)}`
+  );
+  historyState.cache.set(version, res.content);
+  return res.content;
+}
+
+function renderInlineEscaped(parts, markClass) {
+  return (
+    escapeHtml(parts.pre) +
+    (parts.mid ? `<mark class="${markClass}">${escapeHtml(parts.mid)}</mark>` : "") +
+    escapeHtml(parts.post)
+  );
+}
+
+function renderDiffRowsHtml(ops, isHunkStartSet) {
+  const htmlParts = [];
+  let i = 0;
+  let hunkIdx = 0;
+
+  while (i < ops.length) {
+    const op = ops[i];
+    if (op.type === "del") {
+      const delStart = i;
+      while (i < ops.length && ops[i].type === "del") i += 1;
+      const addStart = i;
+      while (i < ops.length && ops[i].type === "add") i += 1;
+      const delCount = addStart - delStart;
+      const addCount = i - addStart;
+      const pairInline = delCount > 0 && delCount === addCount && delCount <= 20;
+
+      for (let d = 0; d < delCount; d++) {
+        const cur = ops[delStart + d];
+        const inline = pairInline ? computeInlineDiffPair(cur.text, ops[addStart + d].text) : null;
+        const codeHtml = inline ? renderInlineEscaped(inline.oldParts, "diff-inline-del") : escapeHtml(cur.text) || "\u200b";
+        const hunkAttr = d === 0 && isHunkStartSet.has(cur) ? ` data-hunk-idx="${hunkIdx++}"` : "";
+        htmlParts.push(
+          `<div class="diff-row diff-row-del"${hunkAttr}><span class="diff-ln diff-ln-old">${cur.oldLine ?? ""}</span><span class="diff-ln diff-ln-new"></span><span class="diff-sign">-</span><span class="diff-code">${codeHtml}</span></div>`
+        );
+      }
+      for (let a = 0; a < addCount; a++) {
+        const cur = ops[addStart + a];
+        const inline = pairInline ? computeInlineDiffPair(ops[delStart + a].text, cur.text) : null;
+        const codeHtml = inline ? renderInlineEscaped(inline.newParts, "diff-inline-add") : escapeHtml(cur.text) || "\u200b";
+        const hunkAttr = delCount === 0 && a === 0 && isHunkStartSet.has(cur) ? ` data-hunk-idx="${hunkIdx++}"` : "";
+        htmlParts.push(
+          `<div class="diff-row diff-row-add"${hunkAttr}><span class="diff-ln diff-ln-old"></span><span class="diff-ln diff-ln-new">${cur.newLine ?? ""}</span><span class="diff-sign">+</span><span class="diff-code">${codeHtml}</span></div>`
+        );
+      }
+      continue;
+    }
+
+    if (op.type === "add") {
+      const hunkAttr = isHunkStartSet.has(op) ? ` data-hunk-idx="${hunkIdx++}"` : "";
+      htmlParts.push(
+        `<div class="diff-row diff-row-add"${hunkAttr}><span class="diff-ln diff-ln-old"></span><span class="diff-ln diff-ln-new">${op.newLine ?? ""}</span><span class="diff-sign">+</span><span class="diff-code">${escapeHtml(op.text) || "\u200b"}</span></div>`
+      );
+      i += 1;
+      continue;
+    }
+
+    htmlParts.push(
+      `<div class="diff-row diff-row-eq"><span class="diff-ln diff-ln-old">${op.oldLine ?? ""}</span><span class="diff-ln diff-ln-new">${op.newLine ?? ""}</span><span class="diff-sign"> </span><span class="diff-code">${escapeHtml(op.text) || "\u200b"}</span></div>`
+    );
+    i += 1;
+  }
+
+  return { html: htmlParts.join(""), hunkCount: hunkIdx };
+}
+
+function updateHunkCounter() {
+  if (!historyState.hunkCount) {
+    els.historyHunkCounter.textContent = "0/0";
+    els.btnHistoryPrevHunk.disabled = true;
+    els.btnHistoryNextHunk.disabled = true;
+    return;
+  }
+  const displayIdx = historyState.hunkIndex >= 0 ? historyState.hunkIndex + 1 : 0;
+  els.historyHunkCounter.textContent = `${displayIdx}/${historyState.hunkCount}`;
+  els.btnHistoryPrevHunk.disabled = false;
+  els.btnHistoryNextHunk.disabled = false;
+}
+
+function jumpToHunk(nextIdx) {
+  if (!historyState.hunkCount) return;
+  const wrapped = ((nextIdx % historyState.hunkCount) + historyState.hunkCount) % historyState.hunkCount;
+  historyState.hunkIndex = wrapped;
+  const prevActive = els.historyPreview.querySelector(".diff-hunk-active");
+  if (prevActive) prevActive.classList.remove("diff-hunk-active");
+  const target = els.historyPreview.querySelector(`[data-hunk-idx="${wrapped}"]`);
+  if (target) {
+    target.classList.add("diff-hunk-active");
+    target.scrollIntoView({ block: "center" });
+  }
+  updateHunkCounter();
+}
+
 export function renderHistoryPreview(content, filePath) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const lineHtmls =
@@ -59,6 +178,249 @@ export function renderHistoryPreview(content, filePath) {
     .join("");
 }
 
+function syncHistoryToolbar(item) {
+  const idx = historyState.versions.findIndex((v) => v.version === item.version);
+  const hasPrev = idx >= 0 && idx < historyState.versions.length - 1;
+  if (!hasPrev && historyState.compareTarget === "prev") {
+    historyState.compareTarget = "current";
+  }
+
+  els.historyPreviewTitle.textContent = item.label;
+  els.btnHistoryLockCurrent.textContent = item.locked ? "🔒 已锁定" : "锁定";
+  els.btnHistoryLockCurrent.classList.toggle("active", Boolean(item.locked));
+
+  els.btnHistoryModeDiff.classList.toggle("active", historyState.viewMode === "diff");
+  els.btnHistoryModeFull.classList.toggle("active", historyState.viewMode === "full");
+  els.historyDiffControls.classList.toggle("hidden", historyState.viewMode !== "diff");
+
+  els.btnHistoryCmpCurrent.classList.toggle("active", historyState.compareTarget === "current");
+  els.btnHistoryCmpPrev.classList.toggle("active", historyState.compareTarget === "prev");
+  els.btnHistoryCmpPrev.disabled = !hasPrev;
+
+  els.btnHistoryFold.classList.toggle("active", historyState.foldContext);
+}
+
+async function renderSelectedHistory() {
+  const item = getSelectedHistoryItem();
+  if (!item) {
+    els.historyPreviewWrap.classList.add("hidden");
+    return;
+  }
+  els.historyPreviewWrap.classList.remove("hidden");
+  syncHistoryToolbar(item);
+  els.historyPreview.innerHTML = '<div class="muted" style="padding:16px;">加载快照内容...</div>';
+
+  try {
+    const snapContent = await fetchSnapshotContent(item.version);
+    if (getSelectedHistoryItem()?.version !== item.version) return;
+
+    if (historyState.viewMode === "full") {
+      els.historyDiffStats.innerHTML = `<span class="muted">${formatBytes(item.size)}</span>`;
+      renderHistoryPreview(snapContent, state.currentPath);
+      historyState.hunkCount = 0;
+      historyState.hunkIndex = -1;
+      updateHunkCounter();
+      return;
+    }
+
+    let oldText = snapContent;
+    let newText = els.editor.value;
+    if (historyState.compareTarget === "prev") {
+      const idx = historyState.versions.findIndex((v) => v.version === item.version);
+      const prevItem = historyState.versions[idx + 1];
+      if (prevItem) {
+        oldText = await fetchSnapshotContent(prevItem.version);
+        newText = snapContent;
+      }
+    }
+    if (getSelectedHistoryItem()?.version !== item.version) return;
+
+    const { ops, added, removed } = computeLineDiff(oldText, newText);
+    if (added === 0 && removed === 0) {
+      els.historyDiffStats.innerHTML = '<span class="diff-stat-same">无差异</span>';
+    } else {
+      els.historyDiffStats.innerHTML = `<span class="diff-stat-add">+${added}</span><span class="diff-stat-del">-${removed}</span>`;
+    }
+
+    const hunkStarts = new Set();
+    for (let i = 0; i < ops.length; i++) {
+      if (ops[i].type !== "equal" && (i === 0 || ops[i - 1].type === "equal")) {
+        hunkStarts.add(ops[i]);
+      }
+    }
+
+    const blocks = buildDiffBlocks(ops, 3, historyState.foldContext);
+    let totalHunks = 0;
+    const chunks = [];
+    for (const block of blocks) {
+      if (block.kind === "collapsed" && !historyState.expandedBlocks.has(block.blockIndex)) {
+        chunks.push(
+          `<button type="button" class="diff-fold-row" data-block-idx="${block.blockIndex}">··· 展开 ${block.count} 行未改动内容 ···</button>`
+        );
+        continue;
+      }
+      const { html, hunkCount } = renderDiffRowsHtml(block.ops, hunkStarts);
+      chunks.push(html);
+      totalHunks += hunkCount;
+    }
+
+    els.historyPreview.innerHTML = chunks.join("") || '<div class="muted" style="padding:16px;">文件内容为空</div>';
+    els.historyPreview.querySelectorAll(".diff-fold-row").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.blockIdx);
+        historyState.expandedBlocks.add(idx);
+        renderSelectedHistory();
+      });
+    });
+
+    historyState.hunkCount = totalHunks;
+    historyState.hunkIndex = totalHunks > 0 ? 0 : -1;
+    updateHunkCounter();
+    if (totalHunks > 0) {
+      const firstHunk = els.historyPreview.querySelector('[data-hunk-idx="0"]');
+      if (firstHunk) firstHunk.classList.add("diff-hunk-active");
+    }
+  } catch (err) {
+    els.historyPreview.innerHTML = `<div class="muted" style="padding:16px;color:var(--err);">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function restoreSnapshot(item) {
+  const extra = isDirty() ? "\n当前编辑器有未保存修改，将被覆盖。" : "";
+  if (!confirm(`确定将 ${state.currentPath} 恢复到 ${item.label} 吗？${extra}`)) return;
+  try {
+    const res = await api("/api/history/restore", {
+      method: "POST",
+      body: JSON.stringify({ host: historyState.targetHost, path: state.currentPath, version: item.version }),
+    });
+    pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
+    els.editor.value = res.content;
+    state.savedContent = res.content;
+    syncCommittedSnapshot();
+    updateLineNumbers();
+    updateDirtyBadge();
+    applyValidation(res.validation);
+    if (state.mode === "rules") await renderRulesTable(true);
+    if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
+    if (state.localWorkspaceEnabled && historyState.targetHost === "local") {
+      await refreshGitStatus();
+    }
+    els.historyModal.classList.add("hidden");
+    setStatus(`已恢复到快照 ${item.label}`, "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+}
+
+async function toggleSnapshotLock(item) {
+  const nextLocked = !item.locked;
+  try {
+    await api("/api/history/lock", {
+      method: "POST",
+      body: JSON.stringify({
+        host: historyState.targetHost,
+        path: state.currentPath,
+        version: item.version,
+        locked: nextLocked,
+      }),
+    });
+    item.locked = nextLocked;
+    renderHistoryList();
+    syncHistoryToolbar(item);
+    setStatus(`${nextLocked ? "已锁定" : "已解锁"}快照 ${item.label}`, "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  }
+}
+
+function renderHistoryList() {
+  els.historyList.innerHTML = "";
+  for (const item of historyState.versions) {
+    const row = document.createElement("div");
+    row.className = "history-item";
+    if (item.version === historyState.selectedVersion) row.classList.add("active");
+    if (item.locked) row.classList.add("locked");
+
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    const timeEl = document.createElement("span");
+    timeEl.className = "history-time";
+    timeEl.textContent = item.label;
+    meta.appendChild(timeEl);
+
+    const subMeta = document.createElement("div");
+    subMeta.className = "history-submeta";
+    const sizeEl = document.createElement("span");
+    sizeEl.className = "muted";
+    sizeEl.textContent = formatBytes(item.size);
+    subMeta.appendChild(sizeEl);
+    if (item.locked) {
+      const lockBadge = document.createElement("span");
+      lockBadge.className = "history-lock-badge";
+      lockBadge.textContent = "已锁定";
+      subMeta.appendChild(lockBadge);
+    }
+    meta.appendChild(subMeta);
+
+    const actions = document.createElement("div");
+    actions.className = "history-actions";
+
+    const btnLock = document.createElement("button");
+    btnLock.className = "btn btn-sm";
+    btnLock.textContent = item.locked ? "🔒" : "🔓";
+    btnLock.title = item.locked ? "解锁版本" : "锁定版本（防止被清空或淘汰）";
+    btnLock.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleSnapshotLock(item);
+    });
+
+    const btnRestore = document.createElement("button");
+    btnRestore.className = "btn btn-sm btn-primary";
+    btnRestore.textContent = "恢复";
+    btnRestore.addEventListener("click", (e) => {
+      e.stopPropagation();
+      restoreSnapshot(item);
+    });
+
+    const btnDelete = document.createElement("button");
+    btnDelete.className = "btn btn-sm btn-danger";
+    btnDelete.textContent = "删除";
+    btnDelete.disabled = Boolean(item.locked);
+    if (item.locked) btnDelete.title = "已锁定，解锁后可删除";
+    btnDelete.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (item.locked) return;
+      if (!confirm(`确定彻底删除快照 ${item.label} 吗？删除后无法恢复。`)) return;
+      try {
+        await api(
+          `/api/history?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(historyState.targetHost)}`,
+          { method: "DELETE" }
+        );
+        await openHistoryModal();
+        setStatus(`已彻底删除快照 ${item.label}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    });
+
+    actions.appendChild(btnLock);
+    actions.appendChild(btnRestore);
+    actions.appendChild(btnDelete);
+    row.appendChild(meta);
+    row.appendChild(actions);
+
+    row.addEventListener("click", () => {
+      if (historyState.selectedVersion === item.version) return;
+      historyState.selectedVersion = item.version;
+      historyState.expandedBlocks.clear();
+      renderHistoryList();
+      renderSelectedHistory();
+    });
+
+    els.historyList.appendChild(row);
+  }
+}
+
 export async function openHistoryModal() {
   if (!state.currentPath) {
     setStatus("请先选择要查看历史版本的文件", "warn");
@@ -71,105 +433,24 @@ export async function openHistoryModal() {
   els.historyList.innerHTML = '<div class="muted" style="padding:12px;">加载中...</div>';
   els.historyModal.classList.remove("hidden");
 
-  const targetHost = state.activeFileHost || state.currentHost;
+  historyState.targetHost = state.activeFileHost || state.currentHost;
+  historyState.cache.clear();
+  historyState.expandedBlocks.clear();
+  historyState.selectedVersion = null;
+
   try {
-    const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(targetHost)}`);
+    const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(historyState.targetHost)}`);
     const versions = data.versions || [];
+    historyState.versions = versions;
     els.historyList.innerHTML = "";
     if (!versions.length) {
       els.historyList.innerHTML = '<div class="muted" style="padding:12px;">暂无历史快照（修改并保存文件后会自动生成）</div>';
       return;
     }
     els.btnHistoryClear.classList.remove("hidden");
-
-    for (const item of versions) {
-      const row = document.createElement("div");
-      row.className = "history-item";
-
-      const meta = document.createElement("div");
-      meta.className = "history-meta";
-      const timeEl = document.createElement("span");
-      timeEl.className = "history-time";
-      timeEl.textContent = item.label;
-      const sizeEl = document.createElement("span");
-      sizeEl.className = "muted";
-      sizeEl.textContent = formatBytes(item.size);
-      meta.appendChild(timeEl);
-      meta.appendChild(sizeEl);
-
-      const actions = document.createElement("div");
-      actions.className = "history-actions";
-
-      const btnPreview = document.createElement("button");
-      btnPreview.className = "btn";
-      btnPreview.textContent = "预览";
-      btnPreview.addEventListener("click", async () => {
-        try {
-          const res = await api(
-            `/api/history/content?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(targetHost)}`
-          );
-          els.historyPreviewTitle.textContent = `快照内容：${item.label}`;
-          renderHistoryPreview(res.content, state.currentPath);
-          els.historyPreviewWrap.classList.remove("hidden");
-        } catch (err) {
-          setStatus(err.message, "err");
-        }
-      });
-
-      const btnRestore = document.createElement("button");
-      btnRestore.className = "btn btn-primary";
-      btnRestore.textContent = "恢复";
-      btnRestore.addEventListener("click", async () => {
-        const extra = isDirty() ? "\n当前编辑器有未保存修改，将被覆盖。" : "";
-        if (!confirm(`确定将 ${state.currentPath} 恢复到 ${item.label} 吗？${extra}`)) return;
-        try {
-          const res = await api("/api/history/restore", {
-            method: "POST",
-            body: JSON.stringify({ host: targetHost, path: state.currentPath, version: item.version }),
-          });
-          pushUndoState(els.editor.value, els.editor.selectionStart || 0, els.editor.selectionEnd || 0);
-          els.editor.value = res.content;
-          state.savedContent = res.content;
-          syncCommittedSnapshot();
-          updateLineNumbers();
-          updateDirtyBadge();
-          applyValidation(res.validation);
-          if (state.mode === "rules") await renderRulesTable(true);
-          if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
-          if (state.localWorkspaceEnabled && targetHost === "local") {
-            await refreshGitStatus();
-          }
-          els.historyModal.classList.add("hidden");
-          setStatus(`已恢复到快照 ${item.label}`, "ok");
-        } catch (err) {
-          setStatus(err.message, "err");
-        }
-      });
-
-      const btnDelete = document.createElement("button");
-      btnDelete.className = "btn btn-danger";
-      btnDelete.textContent = "删除";
-      btnDelete.addEventListener("click", async () => {
-        if (!confirm(`确定彻底删除快照 ${item.label} 吗？删除后无法恢复。`)) return;
-        try {
-          await api(
-            `/api/history?path=${encodeURIComponent(state.currentPath)}&version=${encodeURIComponent(item.version)}&host=${encodeURIComponent(targetHost)}`,
-            { method: "DELETE" }
-          );
-          await openHistoryModal();
-          setStatus(`已彻底删除快照 ${item.label}`, "ok");
-        } catch (err) {
-          setStatus(err.message, "err");
-        }
-      });
-
-      actions.appendChild(btnPreview);
-      actions.appendChild(btnRestore);
-      actions.appendChild(btnDelete);
-      row.appendChild(meta);
-      row.appendChild(actions);
-      els.historyList.appendChild(row);
-    }
+    historyState.selectedVersion = versions[0].version;
+    renderHistoryList();
+    await renderSelectedHistory();
   } catch (err) {
     els.historyList.innerHTML = "";
     const errDiv = document.createElement("div");
@@ -241,16 +522,62 @@ document.getElementById("btn-git-push").addEventListener("click", () => doGitSyn
 
 // History modal
 document.getElementById("btn-history").addEventListener("click", openHistoryModal);
+els.btnHistoryLockCurrent.addEventListener("click", () => {
+  const item = getSelectedHistoryItem();
+  if (item) toggleSnapshotLock(item);
+});
+els.btnHistoryRestoreCurrent.addEventListener("click", () => {
+  const item = getSelectedHistoryItem();
+  if (item) restoreSnapshot(item);
+});
+els.btnHistoryModeDiff.addEventListener("click", () => {
+  if (historyState.viewMode === "diff") return;
+  historyState.viewMode = "diff";
+  renderSelectedHistory();
+});
+els.btnHistoryModeFull.addEventListener("click", () => {
+  if (historyState.viewMode === "full") return;
+  historyState.viewMode = "full";
+  renderSelectedHistory();
+});
+els.btnHistoryCmpCurrent.addEventListener("click", () => {
+  if (historyState.compareTarget === "current") return;
+  historyState.compareTarget = "current";
+  historyState.expandedBlocks.clear();
+  renderSelectedHistory();
+});
+els.btnHistoryCmpPrev.addEventListener("click", () => {
+  if (historyState.compareTarget === "prev" || els.btnHistoryCmpPrev.disabled) return;
+  historyState.compareTarget = "prev";
+  historyState.expandedBlocks.clear();
+  renderSelectedHistory();
+});
+els.btnHistoryFold.addEventListener("click", () => {
+  historyState.foldContext = !historyState.foldContext;
+  historyState.expandedBlocks.clear();
+  renderSelectedHistory();
+});
+els.btnHistoryPrevHunk.addEventListener("click", () => jumpToHunk(historyState.hunkIndex - 1));
+els.btnHistoryNextHunk.addEventListener("click", () => jumpToHunk(historyState.hunkIndex + 1));
+
 els.btnHistoryClear.addEventListener("click", async () => {
   if (!state.currentPath) return;
-  if (!confirm(`确定彻底清空 ${state.currentPath} 的全部历史快照吗？删除后无法恢复。`)) return;
+  const lockedCount = historyState.versions.filter((v) => v.locked).length;
+  const msg = lockedCount
+    ? `确定清空 ${state.currentPath} 的全部未锁定历史快照吗？已锁定的 ${lockedCount} 个版本将被保留。`
+    : `确定彻底清空 ${state.currentPath} 的全部历史快照吗？删除后无法恢复。`;
+  if (!confirm(msg)) return;
   try {
     const res = await api(
       `/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(state.activeFileHost || state.currentHost)}`,
       { method: "DELETE" }
     );
     await openHistoryModal();
-    setStatus(`已清空 ${res.deleted || 0} 条历史快照`, "ok");
+    const skipped = res.skipped_locked || 0;
+    setStatus(
+      skipped ? `已清空 ${res.deleted || 0} 条未锁定快照，保留 ${skipped} 条锁定快照` : `已清空 ${res.deleted || 0} 条历史快照`,
+      "ok"
+    );
   } catch (err) {
     setStatus(err.message, "err");
   }

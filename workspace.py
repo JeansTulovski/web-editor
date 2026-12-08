@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import re
@@ -200,13 +201,49 @@ def _iter_history_entries(history_parent: Path, filename: str) -> list[tuple[str
     return entries
 
 
+def _history_locks_file(history_parent: Path, filename: str) -> Path:
+    return history_parent / f"{filename}.locks.json"
+
+
+def _load_history_locks(history_parent: Path, filename: str) -> set[str]:
+    locks_file = _history_locks_file(history_parent, filename)
+    if not locks_file.is_file():
+        return set()
+    try:
+        raw = json.loads(locks_file.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return set()
+        return {str(v) for v in raw if isinstance(v, str) and HISTORY_VERSION_RE.fullmatch(v)}
+    except Exception:
+        return set()
+
+
+def _save_history_locks(history_parent: Path, filename: str, locks: set[str]) -> None:
+    locks_file = _history_locks_file(history_parent, filename)
+    if not locks:
+        try:
+            if locks_file.exists():
+                locks_file.unlink()
+        except OSError:
+            pass
+        return
+    history_parent.mkdir(parents=True, exist_ok=True)
+    locks_file.write_text(json.dumps(sorted(locks), ensure_ascii=False), encoding="utf-8")
+
+
 def _prune_history_snapshots(history_parent: Path, filename: str, max_versions: int) -> None:
     entries = _iter_history_entries(history_parent, filename)
-    for _, old_path in entries[max_versions:]:
+    locks = _load_history_locks(history_parent, filename)
+    unlocked = [(ver, path) for ver, path in entries if ver not in locks]
+    for _, old_path in unlocked[max_versions:]:
         try:
             old_path.unlink()
         except OSError:
             pass
+    existing_vers = {ver for ver, _ in entries}
+    cleaned_locks = locks & existing_vers
+    if cleaned_locks != locks:
+        _save_history_locks(history_parent, filename, cleaned_locks)
 
 
 def create_history_snapshot_from_content(
@@ -272,6 +309,7 @@ def _normalize_rel_for_host(root: Path, rel_path: str, host_id: str | None = Non
 def list_history_snapshots(root: Path, rel_path: str, host_id: str | None = None) -> list[dict[str, Any]]:
     norm_rel, _ = _normalize_rel_for_host(root, rel_path, host_id=host_id)
     history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
+    locks = _load_history_locks(history_parent, filename)
     versions: list[dict[str, Any]] = []
     for ver, item in _iter_history_entries(history_parent, filename):
         stat = item.stat()
@@ -281,6 +319,7 @@ def list_history_snapshots(root: Path, rel_path: str, host_id: str | None = None
                 "label": _format_version_label(ver),
                 "size": stat.st_size,
                 "mtime": int(stat.st_mtime),
+                "locked": ver in locks,
             }
         )
     return versions
@@ -326,20 +365,52 @@ def restore_history_snapshot(
     }
 
 
+def set_history_snapshot_lock(
+    root: Path, rel_path: str, version: str, locked: bool, host_id: str | None = None
+) -> dict[str, Any]:
+    _, _, _, norm_rel = read_history_snapshot(root, rel_path, version, host_id=host_id)
+    history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
+    locks = _load_history_locks(history_parent, filename)
+    if locked:
+        locks.add(version)
+    else:
+        locks.discard(version)
+    existing_vers = {ver for ver, _ in _iter_history_entries(history_parent, filename)}
+    _save_history_locks(history_parent, filename, locks & existing_vers)
+    return {
+        "ok": True,
+        "path": norm_rel,
+        "version": version,
+        "locked": bool(locked),
+    }
+
+
 def delete_history_snapshot(
     root: Path, rel_path: str, version: str | None = None, host_id: str | None = None
-) -> int:
+) -> tuple[int, int]:
     if version:
-        _, _, snapshot_path, _ = read_history_snapshot(root, rel_path, version, host_id=host_id)
+        _, _, snapshot_path, norm_rel = read_history_snapshot(root, rel_path, version, host_id=host_id)
+        history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
+        locks = _load_history_locks(history_parent, filename)
+        if version in locks:
+            raise ValueError("该版本已锁定，请先解锁后再删除")
         snapshot_path.unlink()
-        return 1
+        return 1, 0
     norm_rel, _ = _normalize_rel_for_host(root, rel_path, host_id=host_id)
     history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
+    locks = _load_history_locks(history_parent, filename)
     deleted = 0
-    for _, item in _iter_history_entries(history_parent, filename):
+    skipped_locked = 0
+    remaining_vers: set[str] = set()
+    for ver, item in _iter_history_entries(history_parent, filename):
+        if ver in locks:
+            skipped_locked += 1
+            remaining_vers.add(ver)
+            continue
         item.unlink()
         deleted += 1
-    return deleted
+    _save_history_locks(history_parent, filename, locks & remaining_vers)
+    return deleted, skipped_locked
 
 
 def is_allowed_file(path: Path) -> bool:
