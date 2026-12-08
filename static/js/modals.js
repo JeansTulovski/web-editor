@@ -165,7 +165,12 @@ function jumpToHunk(nextIdx) {
   highlightHunkGroup(wrapped);
   const target = els.historyPreview.querySelector(`[data-hunk-idx="${wrapped}"]`);
   if (target) {
-    target.scrollIntoView({ block: "center" });
+    const container = els.historyPreview;
+    const targetTop = target.offsetTop - container.offsetTop;
+    container.scrollTop = Math.max(
+      0,
+      targetTop - Math.floor(container.clientHeight / 2) + Math.floor(target.offsetHeight / 2)
+    );
   }
   updateHunkCounter();
 }

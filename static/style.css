@@ -49,7 +49,7 @@ body.light {
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%; }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%; }
 
 .hidden { display: none !important; }
 .muted { color: var(--muted); font-size: 12px; }

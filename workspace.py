@@ -174,10 +174,87 @@ def _history_base_dir(root: Path, host_id: str | None = None) -> Path:
     return root / HISTORY_DIR_NAME / host_id
 
 
+def _remote_history_endpoint_key(host_cfg: dict[str, Any]) -> str:
+    host = str(host_cfg.get("host", "")).strip().lower()
+    port = int(host_cfg.get("port", 22) or 22)
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", f"{host}_{port}")
+
+
+def _remote_abs_path(host_cfg: dict[str, Any], norm_rel: str) -> str:
+    if host_cfg.get("target_type") == "file":
+        return posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    abs_remote, _ = remote_hosts.resolve_remote_path(host_cfg.get("root_dir", "/"), norm_rel)
+    return posixpath.normpath(abs_remote)
+
+
+def _migrate_legacy_remote_history(
+    root: Path,
+    host_cfg: dict[str, Any],
+    abs_remote: str,
+    dest_parent: Path,
+    filename: str,
+) -> None:
+    target_host = str(host_cfg.get("host", "")).strip().lower()
+    target_port = int(host_cfg.get("port", 22) or 22)
+    for h in remote_hosts.list_hosts(root):
+        h_id = str(h.get("id", "")).strip()
+        if not h_id or not remote_hosts.HOST_ID_RE.fullmatch(h_id):
+            continue
+        if str(h.get("host", "")).strip().lower() != target_host or int(h.get("port", 22) or 22) != target_port:
+            continue
+        h_root = posixpath.normpath(h.get("root_dir", "/") or "/")
+        if h.get("target_type") == "file":
+            if h_root != abs_remote:
+                continue
+            legacy_rel = posixpath.basename(h_root)
+        else:
+            if h_root == "/":
+                legacy_rel = abs_remote.lstrip("/")
+            elif abs_remote.startswith(h_root + "/"):
+                legacy_rel = abs_remote[len(h_root) + 1:]
+            else:
+                continue
+        if not legacy_rel:
+            continue
+        legacy_obj = Path(legacy_rel)
+        legacy_parent = root / HISTORY_DIR_NAME / h_id / legacy_obj.parent
+        legacy_name = legacy_obj.name
+        if not legacy_parent.is_dir() or legacy_name != filename:
+            continue
+        legacy_entries = _iter_history_entries(legacy_parent, legacy_name)
+        legacy_locks = _load_history_locks(legacy_parent, legacy_name)
+        if not legacy_entries and not legacy_locks:
+            continue
+        dest_parent.mkdir(parents=True, exist_ok=True)
+        for _, old_path in legacy_entries:
+            dest_file = dest_parent / old_path.name
+            if not dest_file.exists():
+                old_path.replace(dest_file)
+            else:
+                try:
+                    if old_path.read_bytes() == dest_file.read_bytes():
+                        old_path.unlink()
+                except OSError:
+                    pass
+        if legacy_locks:
+            merged_locks = _load_history_locks(dest_parent, filename) | legacy_locks
+            _save_history_locks(dest_parent, filename, merged_locks)
+            _save_history_locks(legacy_parent, legacy_name, set())
+
+
 def _resolve_history_dir(root: Path, norm_rel: str, host_id: str | None = None) -> tuple[Path, str]:
-    rel_obj = Path(norm_rel)
-    history_parent = _history_base_dir(root, host_id) / rel_obj.parent
-    return history_parent, rel_obj.name
+    if not host_id or host_id == "local":
+        rel_obj = Path(norm_rel)
+        return root / HISTORY_DIR_NAME / rel_obj.parent, rel_obj.name
+    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+    abs_remote = _remote_abs_path(host_cfg, norm_rel)
+    rel_from_root = abs_remote.lstrip("/")
+    if not rel_from_root:
+        raise ValueError("远程文件路径无效")
+    rel_obj = Path(rel_from_root)
+    dest_parent = root / HISTORY_DIR_NAME / "_remote" / _remote_history_endpoint_key(host_cfg) / rel_obj.parent
+    _migrate_legacy_remote_history(root, host_cfg, abs_remote, dest_parent, rel_obj.name)
+    return dest_parent, rel_obj.name
 
 
 def _format_version_label(version: str) -> str:
@@ -332,7 +409,7 @@ def read_history_snapshot(
     if not HISTORY_VERSION_RE.fullmatch(version):
         raise ValueError("非法的历史版本标识")
     norm_rel, target = _normalize_rel_for_host(root, rel_path, host_id=host_id)
-    history_root = _history_base_dir(root, host_id).resolve()
+    history_root = (root / HISTORY_DIR_NAME).resolve()
     history_parent, filename = _resolve_history_dir(root, norm_rel, host_id=host_id)
     snapshot_path = (history_parent / f"{filename}.{version}").resolve()
     if history_root not in snapshot_path.parents or not snapshot_path.is_file():

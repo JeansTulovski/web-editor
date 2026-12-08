@@ -353,6 +353,66 @@ class WebEditorTests(unittest.TestCase):
         tgbot_node = next(item for item in tree if item["name"] == "tgbot")
         self.assertEqual([c["name"] for c in tgbot_node["children"]], ["bot.py"])
 
+    def test_remote_history_shared_across_host_entries_and_migrates_legacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp).resolve()
+            file_host = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "services.yaml",
+                    "host": "192.168.2.250",
+                    "port": 22,
+                    "username": "root",
+                    "password": "pw",
+                    "target_type": "file",
+                    "root_dir": "/docker/homepage/config/services.yaml",
+                },
+            )
+            dir_host = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "homepage",
+                    "host": "192.168.2.250",
+                    "port": 22,
+                    "username": "root",
+                    "password": "pw",
+                    "target_type": "dir",
+                    "root_dir": "/docker/homepage",
+                },
+            )
+
+            # Simulate legacy snapshot + lock under file_host's old .history/<host_id>/ directory
+            legacy_dir = data_dir / ".history" / file_host["id"]
+            legacy_dir.mkdir(parents=True, exist_ok=True)
+            (legacy_dir / "services.yaml.20261208_100000").write_text("legacy\n", encoding="utf-8")
+            (legacy_dir / "services.yaml.locks.json").write_text('["20261208_100000"]', encoding="utf-8")
+
+            # Listing via dir_host migrates legacy snapshot + lock and returns it
+            listed = app.list_history_snapshots(data_dir, "config/services.yaml", host_id=dir_host["id"])
+            self.assertEqual([v["version"] for v in listed], ["20261208_100000"])
+            self.assertTrue(listed[0]["locked"])
+
+            # Create a new snapshot via dir_host, delete dir_host, recreate with wider root_dir=/docker
+            v_new = app.create_history_snapshot_from_content(
+                data_dir, "config/services.yaml", "v2\n", new_content="v3\n", host_id=dir_host["id"]
+            )
+            self.assertIsNotNone(v_new)
+            remote_hosts.delete_host(data_dir, dir_host["id"])
+            dir_host2 = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "docker",
+                    "host": "192.168.2.250",
+                    "port": 22,
+                    "username": "root",
+                    "password": "pw",
+                    "target_type": "dir",
+                    "root_dir": "/docker",
+                },
+            )
+            listed2 = app.list_history_snapshots(data_dir, "homepage/config/services.yaml", host_id=dir_host2["id"])
+            self.assertEqual({v["version"] for v in listed2}, {"20261208_100000", v_new})
+
     def test_remote_file_size_limit(self):
         cfg = {
             "id": "h1",
