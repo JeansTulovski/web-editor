@@ -292,6 +292,35 @@ class WebEditorTests(unittest.TestCase):
                 self.assertEqual([item["version"] for item in remaining], [v1])
                 self.assertTrue(remaining[0]["locked"])
 
+    def test_no_undefined_names_in_backend_modules(self):
+        import ast
+        import builtins
+
+        builtin_names = set(dir(builtins))
+        root = Path(__file__).resolve().parent.parent
+        for name in ["app.py", "workspace.py", "content_tools.py", "git_update.py", "remote_hosts.py"]:
+            src = (root / name).read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=name)
+            defined = set(builtin_names) | {"__file__", "__name__", "__doc__"}
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    defined.add(node.name)
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for alias in node.names:
+                        defined.add(alias.asname or alias.name.split(".")[0])
+                elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                    defined.add(node.id)
+                elif isinstance(node, ast.ExceptHandler) and node.name:
+                    defined.add(node.name)
+                elif isinstance(node, ast.arg):
+                    defined.add(node.arg)
+            missing = [
+                (node.lineno, node.id)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in defined
+            ]
+            self.assertEqual(missing, [], f"Undefined names in {name}: {missing}")
+
     def test_remote_file_size_limit(self):
         cfg = {
             "id": "h1",

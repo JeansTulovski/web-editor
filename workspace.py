@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import remote_hosts
+from content_tools import validate_content
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"

@@ -30,6 +30,8 @@ get_data_dir = workspace.get_data_dir
 get_auth_password = workspace.get_auth_password
 is_local_workspace_enabled = workspace.is_local_workspace_enabled
 _require_local_workspace_enabled = workspace._require_local_workspace_enabled
+_ensure_not_history_path = workspace._ensure_not_history_path
+IGNORE_NAMES = workspace.IGNORE_NAMES
 resolve_safe_path = workspace.resolve_safe_path
 _normalize_rel_for_host = workspace._normalize_rel_for_host
 create_history_snapshot = workspace.create_history_snapshot
@@ -44,6 +46,7 @@ build_file_tree = workspace.build_file_tree
 search_in_workspace = workspace.search_in_workspace
 
 validate_content = content_tools.validate_content
+yaml = content_tools.yaml
 analyze_rules = content_tools.analyze_rules
 deduplicate_rules = content_tools.deduplicate_rules
 format_content = content_tools.format_content
