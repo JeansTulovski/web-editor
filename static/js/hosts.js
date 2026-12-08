@@ -169,6 +169,14 @@ export function collectHostPayload(overrides = {}) {
   };
 }
 
+function showHostModalMsg(text, kind = "ok") {
+  if (!els.hostTestMsg) return;
+  els.hostTestMsg.textContent = text;
+  els.hostTestMsg.className = "muted";
+  els.hostTestMsg.style.color = kind === "err" ? "var(--err)" : kind === "info" ? "var(--muted)" : "var(--ok)";
+  els.hostTestMsg.classList.remove("hidden");
+}
+
 export function renderHostsModalList() {
   els.hostsList.innerHTML = "";
   if (!state.hosts.length) {
@@ -233,9 +241,11 @@ export function renderHostsModalList() {
         }
         await refreshHosts();
         renderHostsModalList();
-        await refreshFiles();
+        showHostModalMsg(`已删除主机 ${h.name}`, "ok");
         setStatus(`已删除主机 ${h.name}`, "ok");
+        refreshFiles().catch((err) => setStatus(err.message, "err"));
       } catch (err) {
+        showHostModalMsg(`删除失败：${err.message}`, "err");
         setStatus(err.message, "err");
       }
     });
@@ -320,38 +330,52 @@ document.getElementById("btn-host-test").addEventListener("click", async () => {
   }
 });
 
-document.getElementById("btn-host-save").addEventListener("click", async () => {
+const btnHostSave = document.getElementById("btn-host-save");
+btnHostSave.addEventListener("click", async () => {
+  btnHostSave.disabled = true;
+  btnHostSave.textContent = "保存中...";
   try {
     const res = await api("/api/hosts", {
       method: "POST",
       body: JSON.stringify(collectHostPayload()),
     });
     await refreshHosts();
-    await refreshFiles();
     renderHostsModalList();
     resetHostForm();
+    showHostModalMsg(`已保存主机 ${res.host.name}`, "ok");
     setStatus(`已保存主机 ${res.host.name}`, "ok");
+    refreshFiles().catch((err) => setStatus(err.message, "err"));
   } catch (err) {
+    showHostModalMsg(`保存失败：${err.message}`, "err");
     setStatus(err.message, "err");
+  } finally {
+    btnHostSave.disabled = false;
+    btnHostSave.textContent = "保存主机";
   }
 });
 
 if (els.btnHostSaveCopy) {
   els.btnHostSaveCopy.addEventListener("click", async () => {
-    const sourceId = els.hostId.value.trim();
-    if (!sourceId) return;
+    const sourceId = els.hostId.value.trim() || (els.hostCopyFromId ? els.hostCopyFromId.value.trim() : "");
+    els.btnHostSaveCopy.disabled = true;
+    els.btnHostSaveCopy.textContent = "保存中...";
     try {
       const res = await api("/api/hosts", {
         method: "POST",
         body: JSON.stringify(collectHostPayload({ id: "", copy_from_id: sourceId })),
       });
       await refreshHosts();
-      await refreshFiles();
       renderHostsModalList();
       resetHostForm();
+      showHostModalMsg(`已另存为新主机 ${res.host.name}`, "ok");
       setStatus(`已另存为新主机 ${res.host.name}`, "ok");
+      refreshFiles().catch((err) => setStatus(err.message, "err"));
     } catch (err) {
+      showHostModalMsg(`另存失败：${err.message}`, "err");
       setStatus(err.message, "err");
+    } finally {
+      els.btnHostSaveCopy.disabled = false;
+      els.btnHostSaveCopy.textContent = "另存为新主机";
     }
   });
 }

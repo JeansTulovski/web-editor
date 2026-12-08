@@ -2,6 +2,8 @@ export const PINNED_HOST_VALUE = "__pinned__";
 
 export const state = {
   tree: [],
+  treeLoading: false,
+  treeError: "",
   localWorkspaceEnabled: false,
   currentHost: "",
   activeFileHost: "",

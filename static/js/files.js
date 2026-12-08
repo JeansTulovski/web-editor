@@ -194,6 +194,27 @@ export function renderTree() {
     els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">尚未配置远程主机，请点击上方「主机」按钮添加</div>';
     return;
   }
+  if (state.treeLoading) {
+    els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">正在加载目录...</div>';
+    return;
+  }
+  if (state.treeError) {
+    const errWrap = document.createElement("div");
+    errWrap.style.cssText = "padding:12px;display:flex;flex-direction:column;gap:8px;align-items:flex-start;";
+    const errMsg = document.createElement("div");
+    errMsg.className = "muted";
+    errMsg.style.color = "var(--err)";
+    errMsg.textContent = state.treeError;
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn btn-sm";
+    retryBtn.textContent = "重新加载";
+    retryBtn.addEventListener("click", () => refreshFiles().catch((err) => setStatus(err.message, "err")));
+    errWrap.appendChild(errMsg);
+    errWrap.appendChild(retryBtn);
+    els.fileTree.appendChild(errWrap);
+    return;
+  }
   if (!state.tree.length) {
     els.fileTree.innerHTML = '<div class="muted" style="padding:12px;">目录为空</div>';
     return;
@@ -201,9 +222,14 @@ export function renderTree() {
   els.fileTree.appendChild(renderTreeNodes(state.tree));
 }
 
+let refreshFilesSeq = 0;
+
 export async function refreshFiles() {
+  const seq = ++refreshFilesSeq;
   if (state.currentHost === PINNED_HOST_VALUE) {
     state.tree = [];
+    state.treeLoading = false;
+    state.treeError = "";
     if (els.searchBox) els.searchBox.classList.add("hidden");
     if (els.searchResults) els.searchResults.classList.add("hidden");
     els.workspaceRoot.textContent = "快捷文件";
@@ -214,16 +240,33 @@ export async function refreshFiles() {
   if (els.searchBox) els.searchBox.classList.remove("hidden");
   if (!state.currentHost) {
     state.tree = [];
+    state.treeLoading = false;
+    state.treeError = "";
     els.workspaceRoot.textContent = "未连接主机";
     els.workspaceRoot.title = "";
     renderTree();
     return;
   }
-  const data = await api(`/api/files?host=${encodeURIComponent(state.currentHost)}`);
-  state.tree = data.tree || [];
-  els.workspaceRoot.textContent = data.root;
-  els.workspaceRoot.title = data.root;
+  state.tree = [];
+  state.treeLoading = true;
+  state.treeError = "";
   renderTree();
+  try {
+    const data = await api(`/api/files?host=${encodeURIComponent(state.currentHost)}`);
+    if (seq !== refreshFilesSeq) return;
+    state.treeLoading = false;
+    state.treeError = "";
+    state.tree = data.tree || [];
+    els.workspaceRoot.textContent = data.root;
+    els.workspaceRoot.title = data.root;
+    renderTree();
+  } catch (err) {
+    if (seq !== refreshFilesSeq) return;
+    state.treeLoading = false;
+    state.treeError = err.message || "加载目录失败";
+    renderTree();
+    throw err;
+  }
 }
 
 

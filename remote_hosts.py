@@ -25,6 +25,7 @@ HOST_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 VALID_TARGET_TYPES = {"dir", "file"}
 MAX_REMOTE_TREE_DEPTH = 6
 MAX_REMOTE_TREE_ITEMS = 1500
+MAX_REMOTE_TREE_SECONDS = 8.0
 MAX_REMOTE_SEARCH_FILE_SIZE = 1024 * 1024
 DEFAULT_MAX_FILE_SIZE_MB = 10
 SFTP_POOL_TTL = 60.0
@@ -526,19 +527,26 @@ def build_remote_file_tree(
             ]
     ignore_paths = set(_parse_ignore_paths(host_cfg.get("ignore_paths")))
     counter = {"count": 0}
+    deadline = time.monotonic() + MAX_REMOTE_TREE_SECONDS
 
     def _walk(sftp: Any, cur_dir: str, rel_prefix: str, depth: int) -> list[dict[str, Any]]:
         if depth > MAX_REMOTE_TREE_DEPTH or counter["count"] >= MAX_REMOTE_TREE_ITEMS:
             return []
+        if depth > 0 and time.monotonic() > deadline:
+            return []
         try:
             attrs = sftp.listdir_attr(cur_dir)
-        except OSError:
+        except OSError as exc:
+            if depth == 0:
+                raise ValueError(f"无法读取远程目录 {cur_dir}: {exc}") from exc
             return []
 
         attrs.sort(key=lambda a: (not stat.S_ISDIR(a.st_mode or 0), a.filename.lower()))
         items: list[dict[str, Any]] = []
         for attr in attrs:
             if counter["count"] >= MAX_REMOTE_TREE_ITEMS:
+                break
+            if depth > 0 and time.monotonic() > deadline:
                 break
             name = attr.filename
             if name in {".", ".."}:
