@@ -1,4 +1,4 @@
-import { state, els, setStatus, isDirty, updateDirtyBadge, updateMobileFabPosition } from "./state.js";
+import { state, els, setStatus, isDirty, updateDirtyBadge, updateMobileFabPosition, setModalActive } from "./state.js";
 import { showConfirm, showPrompt } from "./dialog.js";
 import { saveCurrentFile, scheduleAutoValidate, jumpToLine, validateCurrent, refreshFiles, formatCurrent } from "./files.js";
 import { switchMode, renderRulesTable, renderMarkdownPreview } from "./rules.js";
@@ -484,7 +484,7 @@ export function runInFileFind(jump = true, step = 1, focusEditor = false) {
 export function openFindBar() {
   if (!state.currentPath) return;
   if (state.mode !== "code") switchMode("code");
-  els.findBar.classList.remove("hidden");
+  setModalActive(els.findBar, true);
   els.findInput.focus();
   els.findInput.select();
 }
@@ -616,10 +616,10 @@ if (window.visualViewport) {
 
 document.getElementById("btn-find").addEventListener("click", () => {
   if (els.findBar.classList.contains("hidden")) openFindBar();
-  else els.findBar.classList.add("hidden");
+  else setModalActive(els.findBar, false);
 });
 document.getElementById("btn-find-close").addEventListener("click", () => {
-  els.findBar.classList.add("hidden");
+  setModalActive(els.findBar, false);
   els.editor.focus();
 });
 document.getElementById("btn-find-next").addEventListener("click", () => runInFileFind(true, 1));
@@ -630,7 +630,7 @@ els.findInput.addEventListener("keydown", (e) => {
     e.preventDefault();
     runInFileFind(true, e.shiftKey ? -1 : 1);
   } else if (e.key === "Escape") {
-    els.findBar.classList.add("hidden");
+    setModalActive(els.findBar, false);
     els.editor.focus();
   }
 });

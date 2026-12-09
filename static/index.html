@@ -31,7 +31,7 @@
       </div>
 
       <div class="search-box">
-        <input id="global-search" type="text" placeholder="全局搜索文件内容（回车）..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <input id="global-search" type="search" placeholder="全局搜索文件内容（回车）..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       </div>
 
       <div id="search-results" class="search-results hidden"></div>
@@ -75,8 +75,8 @@
       </section>
 
       <section id="code-pane" class="editor-pane hidden">
-        <div id="find-bar" class="find-bar hidden">
-          <input id="find-input" class="find-input" type="text" placeholder="在当前文件中查找..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <div id="find-bar" class="find-bar hidden" inert>
+          <input id="find-input" class="find-input" type="search" placeholder="在当前文件中查找..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
           <span id="find-count" class="find-count">0 / 0</span>
           <button id="btn-find-prev" class="icon-btn" type="button" title="上一个 (Shift+Enter)">↑</button>
           <button id="btn-find-next" class="icon-btn" type="button" title="下一个 (Enter)">↓</button>
@@ -94,9 +94,9 @@
         </div>
       </section>
 
-      <section id="rules-pane" class="rules-pane hidden">
+      <section id="rules-pane" class="rules-pane hidden" inert>
         <div class="rules-toolbar">
-          <input id="rule-filter" type="text" placeholder="筛选规则或注释..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+          <input id="rule-filter" type="search" placeholder="筛选规则或注释..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
           <input id="rule-new-input" type="text" placeholder="新增规则，例如 DOMAIN-SUFFIX,example.com" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
           <button id="btn-rule-add" class="btn btn-primary">添加规则</button>
           <button id="btn-rule-dedup" class="btn">去重</button>
@@ -143,7 +143,8 @@
     </main>
   </div>
 
-  <div id="git-modal" class="modal hidden" inert>
+  <template id="git-modal-tpl">
+    <div id="git-modal" class="modal hidden" inert>
     <div class="modal-card">
       <div class="modal-header">
         <h3>Git 同步</h3>
@@ -165,6 +166,7 @@
       </div>
     </div>
   </div>
+  </template>
 
   <div id="history-modal" class="modal hidden">
     <div class="modal-card modal-card-history">
@@ -223,7 +225,8 @@
     </div>
   </div>
 
-  <div id="hosts-modal" class="modal hidden" inert>
+  <template id="hosts-modal-tpl">
+    <div id="hosts-modal" class="modal hidden" inert>
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <h3 style="margin:0;">远程主机管理（SSH / SFTP）</h3>
@@ -299,6 +302,7 @@
       </div>
     </div>
   </div>
+  </template>
 
   <div id="update-modal" class="modal hidden">
     <div class="modal-card modal-card-wide">

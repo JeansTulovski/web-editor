@@ -299,86 +299,131 @@ els.hostSelect.addEventListener("change", async () => {
   }
 });
 
-document.getElementById("btn-hosts").addEventListener("click", async () => {
-  await refreshHosts();
-  renderHostsModalList();
-  resetHostForm();
-  setModalActive(els.hostsModal, true);
-});
-document.getElementById("btn-hosts-close").addEventListener("click", () => setModalActive(els.hostsModal, false));
-els.hostsModal.addEventListener("click", (e) => {
-  if (e.target === els.hostsModal) setModalActive(els.hostsModal, false);
-});
-els.hostAuthType.addEventListener("change", toggleHostAuthFields);
-if (els.hostTargetType) els.hostTargetType.addEventListener("change", toggleHostTargetFields);
-document.getElementById("btn-host-reset").addEventListener("click", resetHostForm);
+let hostsModalNode = null;
 
-document.getElementById("btn-host-test").addEventListener("click", async () => {
-  els.hostTestMsg.textContent = "正在测试连接...";
-  els.hostTestMsg.className = "muted";
-  els.hostTestMsg.classList.remove("hidden");
-  try {
-    const res = await api("/api/hosts/test", {
-      method: "POST",
-      body: JSON.stringify(collectHostPayload()),
-    });
-    els.hostTestMsg.textContent = res.message || "连接成功";
-    els.hostTestMsg.style.color = "var(--ok)";
-  } catch (err) {
-    els.hostTestMsg.textContent = err.message;
-    els.hostTestMsg.style.color = "var(--err)";
-  }
-});
+function closeHostsModal() {
+  if (!hostsModalNode) return;
+  setModalActive(hostsModalNode, false);
+  hostsModalNode.remove();
+}
 
-const btnHostSave = document.getElementById("btn-host-save");
-btnHostSave.addEventListener("click", async () => {
-  btnHostSave.disabled = true;
-  btnHostSave.textContent = "保存中...";
-  try {
-    const res = await api("/api/hosts", {
-      method: "POST",
-      body: JSON.stringify(collectHostPayload()),
-    });
-    await refreshHosts();
-    renderHostsModalList();
-    resetHostForm();
-    showHostModalMsg(`已保存主机 ${res.host.name}`, "ok");
-    setStatus(`已保存主机 ${res.host.name}`, "ok");
-    refreshFiles().catch((err) => setStatus(err.message, "err"));
-  } catch (err) {
-    showHostModalMsg(`保存失败：${err.message}`, "err");
-    setStatus(err.message, "err");
-  } finally {
-    btnHostSave.disabled = false;
-    btnHostSave.textContent = "保存主机";
-  }
-});
+function ensureHostsModal() {
+  if (hostsModalNode) return hostsModalNode;
+  const tpl = document.getElementById("hosts-modal-tpl");
+  if (!tpl || !tpl.content || !tpl.content.firstElementChild) return null;
+  const node = tpl.content.firstElementChild.cloneNode(true);
+  hostsModalNode = node;
+  els.hostsModal = node;
+  els.hostsList = node.querySelector("#hosts-list");
+  els.hostForm = node.querySelector("#host-form");
+  els.hostId = node.querySelector("#host-id");
+  els.hostCopyFromId = node.querySelector("#host-copy-from-id");
+  els.hostName = node.querySelector("#host-alias");
+  els.hostIp = node.querySelector("#host-ip");
+  els.hostPort = node.querySelector("#host-port");
+  els.hostUser = node.querySelector("#host-acct");
+  els.hostAuthType = node.querySelector("#host-auth-type");
+  els.hostTargetType = node.querySelector("#host-target-type");
+  els.hostRootLabel = node.querySelector("#host-root-label");
+  els.hostRootDir = node.querySelector("#host-root-dir");
+  els.hostIgnoreRow = node.querySelector("#host-ignore-row");
+  els.hostPasswordRow = node.querySelector("#host-password-row");
+  els.hostPassword = node.querySelector("#host-cred");
+  els.hostKeyFields = node.querySelector("#host-key-fields");
+  els.hostKeyPath = node.querySelector("#host-key-path");
+  els.hostPassphrase = node.querySelector("#host-key-cred");
+  els.hostIgnorePaths = node.querySelector("#host-ignore-paths");
+  els.hostTestMsg = node.querySelector("#host-test-msg");
+  els.btnHostSave = node.querySelector("#btn-host-save");
+  els.btnHostSaveCopy = node.querySelector("#btn-host-save-copy");
 
-if (els.btnHostSaveCopy) {
-  els.btnHostSaveCopy.addEventListener("click", async () => {
-    const sourceId = els.hostId.value.trim() || (els.hostCopyFromId ? els.hostCopyFromId.value.trim() : "");
-    els.btnHostSaveCopy.disabled = true;
-    els.btnHostSaveCopy.textContent = "保存中...";
+  node.querySelector("#btn-hosts-close").addEventListener("click", closeHostsModal);
+  node.addEventListener("click", (e) => {
+    if (e.target === node) closeHostsModal();
+  });
+  els.hostAuthType.addEventListener("change", toggleHostAuthFields);
+  if (els.hostTargetType) els.hostTargetType.addEventListener("change", toggleHostTargetFields);
+  node.querySelector("#btn-host-reset").addEventListener("click", resetHostForm);
+
+  node.querySelector("#btn-host-test").addEventListener("click", async () => {
+    els.hostTestMsg.textContent = "正在测试连接...";
+    els.hostTestMsg.className = "muted";
+    els.hostTestMsg.classList.remove("hidden");
+    try {
+      const res = await api("/api/hosts/test", {
+        method: "POST",
+        body: JSON.stringify(collectHostPayload()),
+      });
+      els.hostTestMsg.textContent = res.message || "连接成功";
+      els.hostTestMsg.style.color = "var(--ok)";
+    } catch (err) {
+      els.hostTestMsg.textContent = err.message;
+      els.hostTestMsg.style.color = "var(--err)";
+    }
+  });
+
+  const btnHostSave = els.btnHostSave;
+  btnHostSave.addEventListener("click", async () => {
+    btnHostSave.disabled = true;
+    btnHostSave.textContent = "保存中...";
     try {
       const res = await api("/api/hosts", {
         method: "POST",
-        body: JSON.stringify(collectHostPayload({ id: "", copy_from_id: sourceId })),
+        body: JSON.stringify(collectHostPayload()),
       });
       await refreshHosts();
       renderHostsModalList();
       resetHostForm();
-      showHostModalMsg(`已另存为新主机 ${res.host.name}`, "ok");
-      setStatus(`已另存为新主机 ${res.host.name}`, "ok");
+      showHostModalMsg(`已保存主机 ${res.host.name}`, "ok");
+      setStatus(`已保存主机 ${res.host.name}`, "ok");
       refreshFiles().catch((err) => setStatus(err.message, "err"));
     } catch (err) {
-      showHostModalMsg(`另存失败：${err.message}`, "err");
+      showHostModalMsg(`保存失败：${err.message}`, "err");
       setStatus(err.message, "err");
     } finally {
-      els.btnHostSaveCopy.disabled = false;
-      els.btnHostSaveCopy.textContent = "另存为新主机";
+      btnHostSave.disabled = false;
+      btnHostSave.textContent = "保存主机";
     }
   });
+
+  if (els.btnHostSaveCopy) {
+    els.btnHostSaveCopy.addEventListener("click", async () => {
+      const sourceId = els.hostId.value.trim() || (els.hostCopyFromId ? els.hostCopyFromId.value.trim() : "");
+      els.btnHostSaveCopy.disabled = true;
+      els.btnHostSaveCopy.textContent = "保存中...";
+      try {
+        const res = await api("/api/hosts", {
+          method: "POST",
+          body: JSON.stringify(collectHostPayload({ id: "", copy_from_id: sourceId })),
+        });
+        await refreshHosts();
+        renderHostsModalList();
+        resetHostForm();
+        showHostModalMsg(`已另存为新主机 ${res.host.name}`, "ok");
+        setStatus(`已另存为新主机 ${res.host.name}`, "ok");
+        refreshFiles().catch((err) => setStatus(err.message, "err"));
+      } catch (err) {
+        showHostModalMsg(`另存失败：${err.message}`, "err");
+        setStatus(err.message, "err");
+      } finally {
+        els.btnHostSaveCopy.disabled = false;
+        els.btnHostSaveCopy.textContent = "另存为新主机";
+      }
+    });
+  }
+
+  return node;
 }
+
+document.getElementById("btn-hosts").addEventListener("click", async () => {
+  const modal = ensureHostsModal();
+  if (!modal) return;
+  await refreshHosts();
+  renderHostsModalList();
+  resetHostForm();
+  if (!modal.parentNode) document.body.appendChild(modal);
+  setModalActive(modal, true);
+});
 
 // Version update checker
 

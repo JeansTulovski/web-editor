@@ -523,11 +523,42 @@ export async function checkAppUpdate(force = false) {
 }
 
 export function bindModalEvents() {
+let gitModalNode = null;
+
+function closeGitModal() {
+  if (!gitModalNode) return;
+  setModalActive(gitModalNode, false);
+  gitModalNode.remove();
+}
+
+function ensureGitModal() {
+  if (gitModalNode) return gitModalNode;
+  const tpl = document.getElementById("git-modal-tpl");
+  if (!tpl || !tpl.content || !tpl.content.firstElementChild) return null;
+  const node = tpl.content.firstElementChild.cloneNode(true);
+  gitModalNode = node;
+  els.gitModal = node;
+  els.gitInfo = node.querySelector("#git-info");
+  els.gitMessage = node.querySelector("#git-message");
+  els.gitPullFirst = node.querySelector("#git-pull-first");
+  els.gitLog = node.querySelector("#git-log");
+
+  node.querySelector("#btn-git-close").addEventListener("click", closeGitModal);
+  node.addEventListener("click", (e) => {
+    if (e.target === node) closeGitModal();
+  });
+  node.querySelector("#btn-git-commit").addEventListener("click", () => doGitSync(false));
+  node.querySelector("#btn-git-push").addEventListener("click", () => doGitSync(true));
+  return node;
+}
+
 document.getElementById("btn-git").addEventListener("click", async () => {
   if (state.currentHost !== "local") {
     setStatus("远程主机模式暂不支持本地 Git 同步", "warn");
     return;
   }
+  const modal = ensureGitModal();
+  if (!modal) return;
   const git = await refreshGitStatus();
   els.gitLog.classList.add("hidden");
   if (!git.is_repo) {
@@ -536,13 +567,9 @@ document.getElementById("btn-git").addEventListener("click", async () => {
     const list = git.changes.length ? git.changes.join("\n") : "工作区干净，无未提交改动";
     els.gitInfo.textContent = `分支: ${git.branch}\n远端: ${git.has_remote ? "已配置" : "未配置"}\n\n${list}`;
   }
-  setModalActive(els.gitModal, true);
+  if (!modal.parentNode) document.body.appendChild(modal);
+  setModalActive(modal, true);
 });
-document.getElementById("btn-git-close").addEventListener("click", () => setModalActive(els.gitModal, false));
-
-
-document.getElementById("btn-git-commit").addEventListener("click", () => doGitSync(false));
-document.getElementById("btn-git-push").addEventListener("click", () => doGitSync(true));
 
 // History modal
 document.getElementById("btn-history").addEventListener("click", openHistoryModal);

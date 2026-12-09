@@ -159,16 +159,25 @@ export function updateDirtyBadge() {
 export function showPane(mode) {
   els.emptyState.classList.toggle("hidden", mode !== "empty");
   els.codePane.classList.toggle("hidden", mode !== "code");
-  els.rulesPane.classList.toggle("hidden", mode !== "rules");
+  setModalActive(els.rulesPane, mode === "rules");
   els.previewPane.classList.toggle("hidden", mode !== "preview");
   document.querySelectorAll(".mode-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === mode);
   });
 }
 
+export function syncSidebarInputsForViewport() {
+  const isMobile = window.innerWidth <= 900;
+  const sidebarOpen = els.sidebar ? els.sidebar.classList.contains("open") : false;
+  const disableSidebarInputs = isMobile && !sidebarOpen;
+  if (els.hostSelect) els.hostSelect.disabled = disableSidebarInputs;
+  if (els.globalSearch) els.globalSearch.disabled = disableSidebarInputs;
+}
+
 export function setMobileSidebar(open) {
   if (els.sidebar) els.sidebar.classList.toggle("open", open);
   if (els.sidebarBackdrop) els.sidebarBackdrop.classList.toggle("hidden", !open);
+  syncSidebarInputsForViewport();
 }
 
 export function setModalActive(modalEl, active) {
@@ -180,7 +189,9 @@ export function setModalActive(modalEl, active) {
   });
 }
 
-// Isolate hidden modal inputs on initial load so mobile Safari does not scan them as a form.
-setModalActive(els.hostsModal, false);
-setModalActive(els.gitModal, false);
+// Isolate hidden panels/modals and collapsed mobile sidebar inputs on initial load.
+setModalActive(els.findBar, false);
+setModalActive(els.rulesPane, false);
 setModalActive(document.getElementById("app-dialog-modal"), false);
+syncSidebarInputsForViewport();
+window.addEventListener("resize", syncSidebarInputsForViewport);
