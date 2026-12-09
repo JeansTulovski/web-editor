@@ -170,23 +170,35 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 .main-area { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 
 .topbar {
+  height: 50px;
   min-height: 50px;
   box-sizing: border-box;
-  padding: 10px 14px;
+  padding: 0 14px;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
-.file-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.file-info { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
 .current-path { font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dirty-badge { font-size: 11px; padding: 2px 6px; border-radius: 999px; background: rgba(245, 158, 11, 0.2); color: var(--warn); }
 
-.toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.toolbar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: nowrap; }
+.btn-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.btn-group .btn { border: none; border-radius: 0; background: transparent; }
+.btn-group .btn + .btn { border-left: 1px solid var(--border); }
+.btn-group .btn:hover { background: var(--bg-hover); }
 .mode-switch { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .mode-btn { border: none; background: transparent; color: var(--muted); padding: 5px 10px; font-size: 12px; cursor: pointer; }
 .mode-btn.active { background: var(--primary); color: #fff; }
@@ -242,6 +254,17 @@ body.light #btn-exec {
   background: rgba(126, 34, 206, 0.1);
   border-color: rgba(126, 34, 206, 0.4);
   color: #7e22ce;
+}
+#btn-undo:not(:disabled) {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+}
+#btn-undo:not(:disabled):hover { background: rgba(245, 158, 11, 0.24); }
+body.light #btn-undo:not(:disabled) {
+  background: rgba(217, 119, 6, 0.1);
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #b45309;
 }
 .update-dot {
   position: absolute;
@@ -940,7 +963,7 @@ body.light #btn-exec {
     transition: transform 0.2s ease;
   }
   .sidebar.open { transform: translateX(0); }
-  .topbar { padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); gap: 8px; }
+  .topbar { height: auto; flex-wrap: wrap; padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); gap: 8px; }
   .file-info { width: 100%; }
   .toolbar {
     width: 100%;

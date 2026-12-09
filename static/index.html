@@ -62,10 +62,14 @@
             <button class="mode-btn" data-mode="preview">MD 预览</button>
           </div>
           <button id="btn-find" class="btn" title="文件内查找 (Ctrl/Cmd+F)">查找</button>
-          <button id="btn-comment" class="btn" title="批量注释选中行 (Ctrl/Cmd+/)">注释</button>
-          <button id="btn-uncomment" class="btn" title="批量取消选中行注释">取消注释</button>
-          <button id="btn-indent" class="btn" title="向右缩进当前行或选中行 (Tab)">缩进</button>
-          <button id="btn-outdent" class="btn" title="向左反缩进当前行或选中行 (Shift+Tab)">反缩进</button>
+          <div class="btn-group">
+            <button id="btn-comment" class="btn" title="批量注释选中行 (Ctrl/Cmd+/)">注释</button>
+            <button id="btn-uncomment" class="btn" title="批量取消选中行注释">取消注释</button>
+          </div>
+          <div class="btn-group">
+            <button id="btn-indent" class="btn" title="向右缩进当前行或选中行 (Tab)">缩进</button>
+            <button id="btn-outdent" class="btn" title="向左反缩进当前行或选中行 (Shift+Tab)">反缩进</button>
+          </div>
           <button id="btn-undo" class="btn" title="撤回上一步修改 (Ctrl/Cmd+Z)" disabled>撤回</button>
           <button id="btn-format" class="btn">格式化</button>
           <button id="btn-save" class="btn btn-primary">保存</button>
