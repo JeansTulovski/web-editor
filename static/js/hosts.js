@@ -116,6 +116,7 @@ export function resetHostForm() {
   if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.add("hidden");
   toggleHostAuthFields();
   toggleHostTargetFields();
+  renderHostsModalList();
 }
 
 export function fillHostFormFromRecord(h, asCopy = false) {
@@ -151,6 +152,7 @@ export function fillHostFormFromRecord(h, asCopy = false) {
   }
   toggleHostAuthFields();
   toggleHostTargetFields();
+  renderHostsModalList();
 }
 
 export function collectHostPayload(overrides = {}) {
@@ -187,41 +189,62 @@ function showHostModalMsg(text, kind = "ok") {
 }
 
 export function renderHostsModalList() {
+  if (!els.hostsList) return;
   els.hostsList.innerHTML = "";
   if (!state.hosts.length) {
-    els.hostsList.innerHTML = '<div class="muted" style="padding:8px;">暂无远程主机，请在下方添加。</div>';
+    els.hostsList.innerHTML = '<div class="muted" style="padding:8px;">暂无远程主机，请在右侧添加。</div>';
     return;
   }
+  const activeId = els.hostId ? els.hostId.value.trim() : "";
   for (const h of state.hosts) {
     const row = document.createElement("div");
-    row.className = "host-item";
+    row.className = "host-item" + (h.id === activeId ? " active" : "");
+    row.addEventListener("click", () => fillHostFormFromRecord(h, false));
 
-    const info = document.createElement("div");
     const isFile = h.target_type === "file";
     const typeTag = `<span class="host-type-tag ${isFile ? "tag-file" : ""}">${isFile ? "文件" : "目录"}</span>`;
-    info.innerHTML = `${typeTag}<strong>${escapeHtml(h.name)}</strong> <span class="muted">${escapeHtml(h.username)}@${escapeHtml(h.host)}:${Number(h.port)} · ${escapeHtml(h.root_dir)}</span>`;
+    const top = document.createElement("div");
+    top.className = "host-item-top";
+    top.innerHTML = `${typeTag}<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(h.name)}</strong>`;
+
+    const sub = document.createElement("div");
+    sub.className = "host-item-sub";
+    sub.textContent = `${h.username}@${h.host}:${Number(h.port)}`;
+    sub.title = sub.textContent;
+
+    const pathEl = document.createElement("div");
+    pathEl.className = "host-item-path";
+    pathEl.textContent = h.root_dir || "/";
+    pathEl.title = pathEl.textContent;
 
     const ops = document.createElement("div");
-    ops.className = "history-actions";
+    ops.className = "host-item-ops";
 
     const btnEdit = document.createElement("button");
     btnEdit.type = "button";
-    btnEdit.className = "btn";
+    btnEdit.className = "btn btn-sm";
     btnEdit.textContent = "编辑";
-    btnEdit.addEventListener("click", () => fillHostFormFromRecord(h, false));
+    btnEdit.addEventListener("click", (e) => {
+      e.stopPropagation();
+      fillHostFormFromRecord(h, false);
+    });
 
     const btnCopy = document.createElement("button");
     btnCopy.type = "button";
-    btnCopy.className = "btn";
+    btnCopy.className = "btn btn-sm";
     btnCopy.textContent = "复制";
     btnCopy.title = "复制为新主机/快捷文件（保留原条）";
-    btnCopy.addEventListener("click", () => fillHostFormFromRecord(h, true));
+    btnCopy.addEventListener("click", (e) => {
+      e.stopPropagation();
+      fillHostFormFromRecord(h, true);
+    });
 
     const btnDel = document.createElement("button");
     btnDel.type = "button";
-    btnDel.className = "btn btn-danger";
+    btnDel.className = "btn btn-sm btn-danger";
     btnDel.textContent = "删除";
-    btnDel.addEventListener("click", async () => {
+    btnDel.addEventListener("click", async (e) => {
+      e.stopPropagation();
       const msg =
         h.target_type === "file"
           ? `确定移除快捷文件「${h.name}」吗？（仅删除配置，不删除远程文件）`
@@ -262,7 +285,9 @@ export function renderHostsModalList() {
     ops.appendChild(btnEdit);
     ops.appendChild(btnCopy);
     ops.appendChild(btnDel);
-    row.appendChild(info);
+    row.appendChild(top);
+    row.appendChild(sub);
+    row.appendChild(pathEl);
     row.appendChild(ops);
     els.hostsList.appendChild(row);
   }
@@ -353,6 +378,8 @@ function ensureHostsModal() {
   });
   els.hostAuthType.addEventListener("change", toggleHostAuthFields);
   if (els.hostTargetType) els.hostTargetType.addEventListener("change", toggleHostTargetFields);
+  const btnAdd = node.querySelector("#btn-host-add");
+  if (btnAdd) btnAdd.addEventListener("click", resetHostForm);
   node.querySelector("#btn-host-reset").addEventListener("click", resetHostForm);
 
   node.querySelector("#btn-host-test").addEventListener("click", async () => {

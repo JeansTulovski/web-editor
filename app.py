@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import mimetypes
 import os
 import subprocess
+import time
 import urllib.parse
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -74,16 +77,52 @@ def _safe_history_count(root: Path, norm_rel: str, host_id: str) -> int:
         return 0
 
 
+SESSION_COOKIE_NAME = "editor_session"
+SESSION_REMEMBER_SECONDS = 30 * 24 * 3600
+SESSION_EPHEMERAL_SECONDS = 24 * 3600
+_LOGIN_FAILURES: dict[str, list[float]] = {}
+
+
+def _make_session_token(password: str, ttl_seconds: int) -> str:
+    exp = int(time.time()) + ttl_seconds
+    sig = hmac.new(password.encode("utf-8"), f"v1:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{exp}.{sig}"
+
+
+def _verify_session_token(password: str, token: str) -> bool:
+    if not token or "." not in token:
+        return False
+    exp_str, _, sig = token.partition(".")
+    try:
+        exp = int(exp_str)
+    except ValueError:
+        return False
+    if exp <= int(time.time()):
+        return False
+    expected_sig = hmac.new(password.encode("utf-8"), f"v1:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected_sig, sig)
+
+
 class EditorHandler(BaseHTTPRequestHandler):
     server_version = "LocalWebEditor/1.0"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
         return
 
-    def _check_auth(self) -> bool:
+    def _is_authenticated(self) -> bool:
         expected = get_auth_password()
         if not expected:
             return True
+        cookie_header = self.headers.get("Cookie", "")
+        if cookie_header:
+            try:
+                jar = SimpleCookie()
+                jar.load(cookie_header)
+                morsel = jar.get(SESSION_COOKIE_NAME)
+                if morsel and _verify_session_token(expected, morsel.value):
+                    return True
+            except Exception:
+                pass
         auth_header = self.headers.get("Authorization", "")
         if auth_header.startswith("Basic "):
             try:
@@ -93,9 +132,12 @@ class EditorHandler(BaseHTTPRequestHandler):
                     return True
             except Exception:
                 pass
-        self.send_response(HTTPStatus.UNAUTHORIZED)
-        self.send_header("WWW-Authenticate", 'Basic realm="Local Web Editor"')
-        self.end_headers()
+        return False
+
+    def _check_auth(self) -> bool:
+        if self._is_authenticated():
+            return True
+        self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "请先登录", "auth_required": True})
         return False
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
@@ -115,12 +157,26 @@ class EditorHandler(BaseHTTPRequestHandler):
         return json.loads(raw.decode("utf-8"))
 
     def do_GET(self) -> None:  # noqa: N802
-        if not self._check_auth():
-            return
-
         parsed = urllib.parse.urlparse(self.path)
         params = urllib.parse.parse_qs(parsed.query)
         root = get_data_dir()
+
+        if parsed.path == "/api/auth/status":
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "auth_required": bool(get_auth_password()),
+                    "authenticated": self._is_authenticated(),
+                },
+            )
+            return
+
+        if not parsed.path.startswith("/api/"):
+            self._serve_static(parsed.path)
+            return
+
+        if not self._check_auth():
+            return
 
         if parsed.path == "/api/hosts":
             self._send_json(
@@ -387,11 +443,60 @@ class EditorHandler(BaseHTTPRequestHandler):
         self._serve_static(parsed.path)
 
     def do_POST(self) -> None:  # noqa: N802
-        if not self._check_auth():
-            return
-
         parsed = urllib.parse.urlparse(self.path)
         root = get_data_dir()
+
+        if parsed.path == "/api/auth/logout":
+            body = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie", f"{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if parsed.path == "/api/auth/login":
+            try:
+                body = self._read_json()
+            except Exception:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "请求体不是合法 JSON"})
+                return
+            expected = get_auth_password()
+            if not expected:
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            now = time.monotonic()
+            fails = [t for t in _LOGIN_FAILURES.get(client_ip, []) if (now - t) < 60.0]
+            if len(fails) >= 10:
+                _LOGIN_FAILURES[client_ip] = fails
+                self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "尝试次数过多，请 1 分钟后再试"})
+                return
+            pwd = str(body.get("password", ""))
+            if not hmac.compare_digest(pwd, expected):
+                fails.append(now)
+                _LOGIN_FAILURES[client_ip] = fails
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "密码错误"})
+                return
+            _LOGIN_FAILURES.pop(client_ip, None)
+            remember = bool(body.get("remember", True))
+            ttl = SESSION_REMEMBER_SECONDS if remember else SESSION_EPHEMERAL_SECONDS
+            token = _make_session_token(expected, ttl)
+            cookie_val = f"{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/"
+            if remember:
+                cookie_val += f"; Max-Age={SESSION_REMEMBER_SECONDS}"
+            resp_bytes = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(resp_bytes)))
+            self.send_header("Set-Cookie", cookie_val)
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            return
+
+        if not self._check_auth():
+            return
 
         try:
             body = self._read_json()

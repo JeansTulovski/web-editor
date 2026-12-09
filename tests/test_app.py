@@ -857,6 +857,85 @@ class WebEditorTests(unittest.TestCase):
                     else:
                         os.environ[k] = v
 
+    def test_cookie_auth_login_and_logout(self):
+        import json
+        import os
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            server = ThreadingHTTPServer(("127.0.0.1", 0), app.EditorHandler)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            old_env = {
+                "DATA_DIR": os.environ.get("DATA_DIR"),
+                "EDITOR_PASSWORD": os.environ.get("EDITOR_PASSWORD"),
+            }
+            os.environ["DATA_DIR"] = str(root)
+            os.environ["EDITOR_PASSWORD"] = "topsecret"
+            app._LOGIN_FAILURES.clear()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/auth/status") as resp:
+                    status_body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(status_body, {"auth_required": True, "authenticated": False})
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/api/hosts")
+                self.assertEqual(ctx.exception.code, 401)
+                self.assertIsNone(ctx.exception.headers.get("WWW-Authenticate"))
+
+                bad_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/auth/login",
+                    data=json.dumps({"password": "wrong"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as bad_ctx:
+                    urllib.request.urlopen(bad_req)
+                self.assertEqual(bad_ctx.exception.code, 401)
+
+                ok_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/auth/login",
+                    data=json.dumps({"password": "topsecret", "remember": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(ok_req) as resp:
+                    set_cookie = resp.headers.get("Set-Cookie", "")
+                    self.assertIn("editor_session=", set_cookie)
+                cookie_pair = set_cookie.split(";", 1)[0]
+
+                hosts_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/hosts",
+                    headers={"Cookie": cookie_pair},
+                )
+                with urllib.request.urlopen(hosts_req) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                logout_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/auth/logout",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(logout_req) as resp:
+                    self.assertIn("Max-Age=0", resp.headers.get("Set-Cookie", ""))
+            finally:
+                server.shutdown()
+                server.server_close()
+                for k, v in old_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

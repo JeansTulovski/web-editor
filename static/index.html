@@ -41,7 +41,10 @@
 
       <div class="sidebar-footer">
         <span id="workspace-root" class="muted" title="">/data</span>
-        <button id="btn-theme" class="icon-btn" title="切换深浅色主题">◐</button>
+        <div class="sidebar-footer-actions">
+          <button id="btn-logout" class="icon-btn hidden" type="button" title="退出登录">退出</button>
+          <button id="btn-theme" class="icon-btn" title="切换深浅色主题">◐</button>
+        </div>
       </div>
     </aside>
 
@@ -232,13 +235,20 @@
 
   <template id="hosts-modal-tpl">
     <div id="hosts-modal" class="modal hidden" inert>
-    <div class="modal-card modal-card-wide">
+    <div class="modal-card modal-card-hosts">
       <div class="modal-header">
         <h3 style="margin:0;">远程主机管理（SSH / SFTP）</h3>
         <button id="btn-hosts-close" class="icon-btn">✕</button>
       </div>
-      <div class="modal-body">
-        <div id="hosts-list" class="hosts-list"></div>
+      <div class="modal-body hosts-split">
+        <div class="hosts-sidebar">
+          <div class="hosts-sidebar-head">
+            <span class="field-label" style="margin:0;">已配置主机 / 快捷文件</span>
+            <button type="button" id="btn-host-add" class="btn btn-sm">+ 新增</button>
+          </div>
+          <div id="hosts-list" class="hosts-list"></div>
+        </div>
+        <div class="hosts-main">
         <div id="host-form" class="host-form">
           <input id="host-id" type="hidden">
           <input id="host-copy-from-id" type="hidden">
@@ -307,6 +317,7 @@
             <button type="button" id="btn-host-save-copy" class="btn hidden">另存为新主机</button>
             <button type="button" id="btn-host-save" class="btn btn-primary">保存主机</button>
           </div>
+        </div>
         </div>
       </div>
     </div>
@@ -386,6 +397,27 @@
           </div>
           <pre id="exec-output" class="exec-output">输入命令或点击上方快捷命令开始执行...</pre>
         </div>
+      </div>
+    </div>
+  </template>
+
+  <template id="login-overlay-tpl">
+    <div id="login-overlay" class="login-overlay">
+      <div class="login-card">
+        <div class="login-brand">
+          <img src="/logo.png" alt="Web Editor" class="login-logo">
+          <div>
+            <h2 style="margin:0;font-size:18px;">Web Editor</h2>
+            <div class="login-subtitle">请输入访问密码继续</div>
+          </div>
+        </div>
+        <input id="login-password" type="password" placeholder="输入访问密码" autocomplete="current-password">
+        <label class="login-remember">
+          <input id="login-remember" type="checkbox" checked>
+          <span>记住登录状态（30 天）</span>
+        </label>
+        <div id="login-error" class="login-error hidden"></div>
+        <button id="btn-login-submit" class="btn btn-primary login-submit" type="button">登录</button>
       </div>
     </div>
   </template>

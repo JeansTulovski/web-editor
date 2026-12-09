@@ -6,6 +6,9 @@ export const state = {
   treeError: "",
   localWorkspaceEnabled: false,
   remoteExecEnabled: false,
+  authRequired: false,
+  authenticated: true,
+  onAuthRequired: null,
   currentHost: "",
   activeFileHost: "",
   hosts: [],
@@ -125,6 +128,7 @@ export const els = {
   btnUndo: document.getElementById("btn-undo"),
   btnHistory: document.getElementById("btn-history"),
   btnExec: document.getElementById("btn-exec"),
+  btnLogout: document.getElementById("btn-logout"),
 };
 
 export async function api(url, options = {}) {
@@ -133,6 +137,13 @@ export async function api(url, options = {}) {
     ...options,
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.auth_required) {
+    state.authRequired = true;
+    state.authenticated = false;
+    if (typeof state.onAuthRequired === "function") {
+      state.onAuthRequired();
+    }
+  }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }

@@ -1,4 +1,4 @@
-import { state, els, api, setStatus, updateDirtyBadge, showPane } from "./state.js";
+import { state, els, api, setStatus, updateDirtyBadge, showPane, escapeHtml } from "./state.js";
 import { syncAndRenderEditor, pushUndoState, syncCommittedSnapshot, scheduleVirtualRender, updateLineNumbers } from "./editor.js";
 import { validateCurrent, scheduleAutoValidate } from "./files.js";
 
