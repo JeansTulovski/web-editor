@@ -44,7 +44,6 @@ BINARY_EXTENSIONS = {
     ".webp",
     ".bmp",
     ".ico",
-    ".pdf",
     ".zip",
     ".tar",
     ".gz",
@@ -85,6 +84,17 @@ BINARY_EXTENSIONS = {
     ".eot",
     ".lockb",
 }
+
+READONLY_DOC_EXTENSIONS = {
+    ".pdf",
+    ".docx",
+    ".xlsx",
+    ".pptx",
+}
+
+
+def is_readonly_doc(path: str | Path) -> bool:
+    return Path(str(path)).suffix.lower() in READONLY_DOC_EXTENSIONS
 
 ALLOWED_DOTFILES = {
     ".gitignore",
@@ -544,7 +554,7 @@ def search_in_workspace(root: Path, query: str, max_results: int = 200) -> list[
     for path in sorted(root.rglob("*")):
         if any(part in IGNORE_NAMES for part in path.parts):
             continue
-        if not path.is_file() or not is_allowed_file(path):
+        if not path.is_file() or not is_allowed_file(path) or is_readonly_doc(path):
             continue
         try:
             text = path.read_text(encoding="utf-8")

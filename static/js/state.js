@@ -10,6 +10,8 @@ export const state = {
   hosts: [],
   currentPath: "",
   savedContent: "",
+  readonlyDoc: null,
+  historyCount: 0,
   mode: "code",
   expandedDirs: new Set(),
   diagnostics: new Map(),
@@ -119,6 +121,7 @@ export const els = {
   findInput: document.getElementById("find-input"),
   findCount: document.getElementById("find-count"),
   btnUndo: document.getElementById("btn-undo"),
+  btnHistory: document.getElementById("btn-history"),
 };
 
 export async function api(url, options = {}) {
@@ -137,7 +140,17 @@ export function setStatus(msg, level = "ok") {
 }
 
 export function isDirty() {
+  if (state.readonlyDoc) return false;
   return Boolean(state.currentPath) && els.editor.value !== state.savedContent;
+}
+
+export function updateHistoryButtonState(count = 0) {
+  const n = Math.max(0, Number(count) || 0);
+  state.historyCount = n;
+  if (!els.btnHistory) return;
+  const active = Boolean(state.currentPath) && !state.readonlyDoc && n > 0;
+  els.btnHistory.classList.toggle("has-history", active);
+  els.btnHistory.title = active ? `查看历史版本（共 ${n} 条记录）` : "查看历史版本";
 }
 
 export function updateMobileFabPosition() {

@@ -536,6 +536,155 @@ class WebEditorTests(unittest.TestCase):
                         self.assertTrue(res2["has_update"])
                         self.assertEqual(res2["latest_short"], "v1.5.0")
 
+    def test_office_preview_docx_xlsx_pptx(self):
+        import io
+        import zipfile
+        import office_preview
+
+        docx_buf = io.BytesIO()
+        with zipfile.ZipFile(docx_buf, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body>"
+                '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title One</w:t></w:r></w:p>'
+                "<w:p><w:r><w:t>Hello World</w:t></w:r></w:p>"
+                "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>ColA</w:t></w:r></w:p></w:tc>"
+                "<w:tc><w:p><w:r><w:t>ColB</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+                "</w:body></w:document>",
+            )
+        docx_res = office_preview.parse_office_document(".docx", docx_buf.getvalue())
+        self.assertEqual(docx_res["type"], "docx")
+        self.assertEqual(docx_res["blocks"][0], {"kind": "heading", "level": 1, "text": "Title One"})
+        self.assertEqual(docx_res["blocks"][1], {"kind": "paragraph", "text": "Hello World"})
+        self.assertEqual(docx_res["blocks"][2], {"kind": "table", "rows": [["ColA", "ColB"]]})
+
+        xlsx_buf = io.BytesIO()
+        with zipfile.ZipFile(xlsx_buf, "w") as zf:
+            zf.writestr(
+                "xl/sharedStrings.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                "<si><t>Name</t></si><si><t>Alice</t></si></sst>",
+            )
+            zf.writestr(
+                "xl/workbook.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<sheets><sheet name="Users" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            )
+            zf.writestr(
+                "xl/_rels/workbook.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+            )
+            zf.writestr(
+                "xl/worksheets/sheet1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                "<sheetData>"
+                '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>Age</v></c></row>'
+                '<row r="2"><c r="A2" t="s"><v>1</v></c><c r="C2"><v>30</v></c></row>'
+                "</sheetData></worksheet>",
+            )
+        xlsx_res = office_preview.parse_office_document(".xlsx", xlsx_buf.getvalue())
+        self.assertEqual(xlsx_res["type"], "xlsx")
+        self.assertEqual(xlsx_res["sheets"][0]["name"], "Users")
+        self.assertEqual(xlsx_res["sheets"][0]["rows"], [["Name", "", "Age"], ["Alice", "", "30"]])
+
+        pptx_buf = io.BytesIO()
+        with zipfile.ZipFile(pptx_buf, "w") as zf:
+            zf.writestr(
+                "ppt/slides/slide1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                "<p:cSld><p:spTree><p:sp><p:txBody>"
+                "<a:p><a:r><a:t>Slide Heading</a:t></a:r></a:p>"
+                "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+            )
+        pptx_res = office_preview.parse_office_document(".pptx", pptx_buf.getvalue())
+        self.assertEqual(pptx_res["type"], "pptx")
+        self.assertEqual(pptx_res["slides"], [{"index": 1, "lines": ["Slide Heading"]}])
+
+    def test_readonly_doc_detection_and_search_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "report.pdf").write_bytes(b"%PDF-1.4\nhello")
+            (root / "notes.docx").write_bytes(b"PK\x03\x04hello")
+            (root / "config.yaml").write_text("hello: world\n", encoding="utf-8")
+
+            self.assertTrue(app.is_allowed_file(root / "report.pdf"))
+            self.assertTrue(app.is_readonly_doc("report.pdf"))
+            self.assertTrue(app.is_readonly_doc("notes.docx"))
+            self.assertFalse(app.is_readonly_doc("config.yaml"))
+
+            hits = app.search_in_workspace(root, "hello")
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["path"], "config.yaml")
+
+    def test_api_file_and_raw_for_readonly_docs_and_history_count(self):
+        import json
+        import os
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "sample.pdf").write_bytes(b"%PDF-1.4\n%test\n")
+            (root / "cfg.yaml").write_text("port: 7890\n", encoding="utf-8")
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), app.EditorHandler)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            old_env = {
+                "DATA_DIR": os.environ.get("DATA_DIR"),
+                "ENABLE_LOCAL_WORKSPACE": os.environ.get("ENABLE_LOCAL_WORKSPACE"),
+                "EDITOR_PASSWORD": os.environ.get("EDITOR_PASSWORD"),
+            }
+            os.environ["DATA_DIR"] = str(root)
+            os.environ["ENABLE_LOCAL_WORKSPACE"] = "true"
+            os.environ["EDITOR_PASSWORD"] = ""
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/file?path=sample.pdf&host=local") as resp:
+                    pdf_meta = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(pdf_meta["readonly"])
+                self.assertEqual(pdf_meta["doc_type"], "pdf")
+                self.assertIn("/api/raw", pdf_meta["raw_url"])
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/raw?path=sample.pdf&host=local") as resp:
+                    self.assertEqual(resp.headers.get("Content-Type"), "application/pdf")
+                    self.assertEqual(resp.read(), b"%PDF-1.4\n%test\n")
+
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/file",
+                    data=json.dumps({"host": "local", "path": "sample.pdf", "content": "x"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req)
+                self.assertEqual(ctx.exception.code, 400)
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/file?path=cfg.yaml&host=local") as resp:
+                    cfg_meta = json.loads(resp.read().decode("utf-8"))
+                self.assertFalse(cfg_meta["readonly"])
+                self.assertEqual(cfg_meta["history_count"], 0)
+            finally:
+                server.shutdown()
+                server.server_close()
+                for k, v in old_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

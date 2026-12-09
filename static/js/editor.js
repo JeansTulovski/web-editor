@@ -578,6 +578,12 @@ els.editor.addEventListener("keydown", (e) => {
     e.preventDefault();
     applyIndent(e.shiftKey);
   }
+  if (state.readonlyDoc) {
+    if ((e.metaKey || e.ctrlKey) && ["s", "f", "/", "z", "y"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+    }
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     saveCurrentFile();

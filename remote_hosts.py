@@ -30,6 +30,7 @@ MAX_REMOTE_DIR_CHILDREN = 300
 MAX_REMOTE_TREE_SECONDS = 8.0
 MAX_REMOTE_SEARCH_FILE_SIZE = 1024 * 1024
 DEFAULT_MAX_FILE_SIZE_MB = 10
+DEFAULT_MAX_PREVIEW_FILE_SIZE_MB = 20
 SFTP_POOL_TTL = 60.0
 SFTP_POOL_MAX_PER_KEY = 2
 _SFTP_POOL_LOCK = threading.Lock()
@@ -45,6 +46,17 @@ def get_max_file_size_bytes() -> int:
         return (val if val > 0 else DEFAULT_MAX_FILE_SIZE_MB) * 1024 * 1024
     except ValueError:
         return DEFAULT_MAX_FILE_SIZE_MB * 1024 * 1024
+
+
+def get_max_preview_file_size_bytes() -> int:
+    raw = os.environ.get("MAX_PREVIEW_FILE_SIZE_MB", "").strip()
+    if not raw:
+        return DEFAULT_MAX_PREVIEW_FILE_SIZE_MB * 1024 * 1024
+    try:
+        val = int(raw)
+        return (val if val > 0 else DEFAULT_MAX_PREVIEW_FILE_SIZE_MB) * 1024 * 1024
+    except ValueError:
+        return DEFAULT_MAX_PREVIEW_FILE_SIZE_MB * 1024 * 1024
 
 
 def is_paramiko_available() -> bool:
@@ -595,16 +607,21 @@ def build_remote_file_tree(
     return root_items
 
 
-def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]:
+def _resolve_target_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]:
     if host_cfg.get("target_type") == "file":
         target = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
         norm_rel = posixpath.basename(target)
         if not norm_rel:
             raise ValueError("远程文件路径无效")
-    else:
-        target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
-        if not norm_rel:
-            raise ValueError("文件路径不能为空")
+        return target, norm_rel
+    target, norm_rel = resolve_remote_path(host_cfg.get("root_dir", "/"), rel_path)
+    if not norm_rel:
+        raise ValueError("文件路径不能为空")
+    return target, norm_rel
+
+
+def stat_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[int, str]:
+    target, norm_rel = _resolve_target_remote_file(host_cfg, rel_path)
     with open_sftp_session(host_cfg) as sftp:
         try:
             st = sftp.stat(target)
@@ -612,18 +629,37 @@ def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]
             raise ValueError(f"远程文件不存在: {norm_rel}") from exc
         if stat.S_ISDIR(st.st_mode or 0):
             raise ValueError(f"目标路径是目录而非文件: {norm_rel}")
-        max_bytes = get_max_file_size_bytes()
+        return int(st.st_size or 0), norm_rel
+
+
+def read_remote_file_bytes(
+    host_cfg: dict[str, Any], rel_path: str, max_bytes: int | None = None
+) -> tuple[bytes, str]:
+    target, norm_rel = _resolve_target_remote_file(host_cfg, rel_path)
+    limit = max_bytes if max_bytes is not None else get_max_file_size_bytes()
+    with open_sftp_session(host_cfg) as sftp:
+        try:
+            st = sftp.stat(target)
+        except OSError as exc:
+            raise ValueError(f"远程文件不存在: {norm_rel}") from exc
+        if stat.S_ISDIR(st.st_mode or 0):
+            raise ValueError(f"目标路径是目录而非文件: {norm_rel}")
         file_size = int(st.st_size or 0)
-        if file_size > max_bytes:
+        if file_size > limit:
+            limit_label = "预览上限" if max_bytes is not None else "编辑上限"
             raise ValueError(
-                f"远程文件过大（{file_size / (1024 * 1024):.1f} MB），超过编辑上限 {max_bytes // (1024 * 1024)} MB"
+                f"远程文件过大（{file_size / (1024 * 1024):.1f} MB），超过{limit_label} {limit // (1024 * 1024)} MB"
             )
         with sftp.open(target, "rb") as fp:
-            raw = fp.read()
-        try:
-            return raw.decode("utf-8"), norm_rel
-        except UnicodeDecodeError as exc:
-            raise ValueError("远程文件不是 UTF-8 文本格式") from exc
+            return fp.read(), norm_rel
+
+
+def read_remote_file(host_cfg: dict[str, Any], rel_path: str) -> tuple[str, str]:
+    raw, norm_rel = read_remote_file_bytes(host_cfg, rel_path)
+    try:
+        return raw.decode("utf-8"), norm_rel
+    except UnicodeDecodeError as exc:
+        raise ValueError("远程文件不是 UTF-8 文本格式") from exc
 
 
 def write_remote_file(host_cfg: dict[str, Any], rel_path: str, content: str) -> tuple[str | None, str]:
@@ -716,6 +752,8 @@ def search_remote_workspace(
             if stat.S_ISDIR(mode):
                 _walk(sftp, full, rel, depth + 1)
             elif stat.S_ISREG(mode) and is_allowed_file_fn(Path(name)):
+                if Path(name).suffix.lower() in {".pdf", ".docx", ".xlsx", ".pptx"}:
+                    continue
                 if (attr.st_size or 0) > MAX_REMOTE_SEARCH_FILE_SIZE:
                     continue
                 try:

@@ -17,6 +17,7 @@ from typing import Any
 
 import content_tools
 import git_update
+import office_preview
 import remote_hosts
 import workspace
 
@@ -42,6 +43,7 @@ restore_history_snapshot = workspace.restore_history_snapshot
 set_history_snapshot_lock = workspace.set_history_snapshot_lock
 delete_history_snapshot = workspace.delete_history_snapshot
 is_allowed_file = workspace.is_allowed_file
+is_readonly_doc = workspace.is_readonly_doc
 build_file_tree = workspace.build_file_tree
 search_in_workspace = workspace.search_in_workspace
 
@@ -54,6 +56,21 @@ format_content = content_tools.format_content
 get_git_status = git_update.get_git_status
 sync_git = git_update.sync_git
 check_app_update = git_update.check_app_update
+
+
+_RAW_MIME_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+
+def _safe_history_count(root: Path, norm_rel: str, host_id: str) -> int:
+    try:
+        return len(list_history_snapshots(root, norm_rel, host_id=host_id))
+    except Exception:
+        return 0
 
 
 class EditorHandler(BaseHTTPRequestHandler):
@@ -156,6 +173,50 @@ class EditorHandler(BaseHTTPRequestHandler):
                     if not target.is_file():
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "文件不存在"})
                         return
+                    norm_rel = rel
+                    ext = target.suffix.lower()
+                    if is_readonly_doc(norm_rel):
+                        max_preview = remote_hosts.get_max_preview_file_size_bytes()
+                        file_size = target.stat().st_size
+                        if file_size > max_preview:
+                            raise ValueError(
+                                f"文件过大（{file_size / (1024 * 1024):.1f} MB），超过预览上限 {max_preview // (1024 * 1024)} MB"
+                            )
+                        raw_url = f"/api/raw?path={urllib.parse.quote(norm_rel)}&host={urllib.parse.quote(host_id)}"
+                        if ext == ".pdf":
+                            self._send_json(
+                                HTTPStatus.OK,
+                                {
+                                    "host": host_id,
+                                    "path": norm_rel,
+                                    "content": "",
+                                    "readonly": True,
+                                    "doc_type": "pdf",
+                                    "raw_url": raw_url,
+                                    "size": file_size,
+                                    "history_count": 0,
+                                    "validation": {"valid": True, "message": "PDF 只读预览"},
+                                },
+                            )
+                            return
+                        doc_data = office_preview.parse_office_document(ext, target.read_bytes())
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "host": host_id,
+                                "path": norm_rel,
+                                "content": "",
+                                "readonly": True,
+                                "doc_type": ext.lstrip("."),
+                                "doc_data": doc_data,
+                                "raw_url": raw_url,
+                                "size": file_size,
+                                "history_count": 0,
+                                "validation": {"valid": True, "message": f"{ext.upper()} 办公文档只读预览"},
+                            },
+                        )
+                        return
+
                     max_bytes = remote_hosts.get_max_file_size_bytes()
                     file_size = target.stat().st_size
                     if file_size > max_bytes:
@@ -163,9 +224,53 @@ class EditorHandler(BaseHTTPRequestHandler):
                             f"文件过大（{file_size / (1024 * 1024):.1f} MB），超过编辑上限 {max_bytes // (1024 * 1024)} MB"
                         )
                     content = target.read_text(encoding="utf-8")
-                    norm_rel = rel
                 else:
                     host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    probe_name = host_cfg.get("root_dir", "/") if host_cfg.get("target_type") == "file" else rel
+                    if is_readonly_doc(probe_name):
+                        max_preview = remote_hosts.get_max_preview_file_size_bytes()
+                        ext = Path(probe_name).suffix.lower()
+                        if ext == ".pdf":
+                            file_size, norm_rel = remote_hosts.stat_remote_file(host_cfg, rel)
+                            if file_size > max_preview:
+                                raise ValueError(
+                                    f"远程文件过大（{file_size / (1024 * 1024):.1f} MB），超过预览上限 {max_preview // (1024 * 1024)} MB"
+                                )
+                            raw_url = f"/api/raw?path={urllib.parse.quote(norm_rel)}&host={urllib.parse.quote(host_id)}"
+                            self._send_json(
+                                HTTPStatus.OK,
+                                {
+                                    "host": host_id,
+                                    "path": norm_rel,
+                                    "content": "",
+                                    "readonly": True,
+                                    "doc_type": "pdf",
+                                    "raw_url": raw_url,
+                                    "size": file_size,
+                                    "history_count": 0,
+                                    "validation": {"valid": True, "message": "PDF 只读预览"},
+                                },
+                            )
+                            return
+                        raw_bytes, norm_rel = remote_hosts.read_remote_file_bytes(host_cfg, rel, max_bytes=max_preview)
+                        doc_data = office_preview.parse_office_document(ext, raw_bytes)
+                        raw_url = f"/api/raw?path={urllib.parse.quote(norm_rel)}&host={urllib.parse.quote(host_id)}"
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "host": host_id,
+                                "path": norm_rel,
+                                "content": "",
+                                "readonly": True,
+                                "doc_type": ext.lstrip("."),
+                                "doc_data": doc_data,
+                                "raw_url": raw_url,
+                                "size": len(raw_bytes),
+                                "history_count": 0,
+                                "validation": {"valid": True, "message": f"{ext.upper()} 办公文档只读预览"},
+                            },
+                        )
+                        return
                     content, norm_rel = remote_hosts.read_remote_file(host_cfg, rel)
                 self._send_json(
                     HTTPStatus.OK,
@@ -173,9 +278,56 @@ class EditorHandler(BaseHTTPRequestHandler):
                         "host": host_id,
                         "path": norm_rel,
                         "content": content,
+                        "readonly": False,
+                        "history_count": _safe_history_count(root, norm_rel, host_id),
                         "validation": validate_content(norm_rel, content),
                     },
                 )
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if parsed.path == "/api/raw":
+            rel = (params.get("path") or [""])[0]
+            host_id = (params.get("host") or ["local"])[0].strip() or "local"
+            download = (params.get("download") or ["0"])[0] in {"1", "true"}
+            try:
+                max_preview = remote_hosts.get_max_preview_file_size_bytes()
+                if host_id == "local":
+                    _require_local_workspace_enabled()
+                    target = resolve_safe_path(rel, root)
+                    _ensure_not_history_path(root, target)
+                    if not target.is_file():
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "文件不存在"})
+                        return
+                    norm_rel = rel
+                    if not is_readonly_doc(norm_rel):
+                        raise ValueError("仅支持只读办公文档或 PDF 的二进制预览")
+                    file_size = target.stat().st_size
+                    if file_size > max_preview:
+                        raise ValueError(
+                            f"文件过大（{file_size / (1024 * 1024):.1f} MB），超过预览上限 {max_preview // (1024 * 1024)} MB"
+                        )
+                    raw_bytes = target.read_bytes()
+                else:
+                    host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                    probe_name = host_cfg.get("root_dir", "/") if host_cfg.get("target_type") == "file" else rel
+                    if not is_readonly_doc(probe_name):
+                        raise ValueError("仅支持只读办公文档或 PDF 的二进制预览")
+                    raw_bytes, norm_rel = remote_hosts.read_remote_file_bytes(host_cfg, rel, max_bytes=max_preview)
+
+                ext = Path(norm_rel).suffix.lower()
+                mime = _RAW_MIME_TYPES.get(ext, "application/octet-stream")
+                filename = Path(norm_rel).name or "document"
+                disp_type = "attachment" if download else "inline"
+                encoded_name = urllib.parse.quote(filename)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(raw_bytes)))
+                self.send_header("Content-Disposition", f"{disp_type}; filename*=UTF-8''{encoded_name}")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw_bytes)
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
@@ -278,6 +430,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                     _require_local_workspace_enabled()
                     if not rel:
                         raise ValueError("文件路径不能为空")
+                    if is_readonly_doc(rel):
+                        raise ValueError("办公文档仅支持只读预览，禁止覆盖保存")
                     target = resolve_safe_path(rel, root)
                     _ensure_not_history_path(root, target)
                     snapshot = create_history_snapshot(root, target, new_content=content) if target.is_file() else None
@@ -288,6 +442,9 @@ class EditorHandler(BaseHTTPRequestHandler):
                     host_cfg = remote_hosts.get_host_by_id(root, host_id)
                     if host_cfg.get("target_type") != "file" and not rel:
                         raise ValueError("文件路径不能为空")
+                    probe_name = host_cfg.get("root_dir", "/") if host_cfg.get("target_type") == "file" else rel
+                    if is_readonly_doc(probe_name):
+                        raise ValueError("办公文档仅支持只读预览，禁止覆盖保存")
                     old_content, norm_rel = remote_hosts.write_remote_file(host_cfg, rel, content)
                     snapshot = (
                         create_history_snapshot_from_content(
@@ -298,7 +455,14 @@ class EditorHandler(BaseHTTPRequestHandler):
                     )
                 self._send_json(
                     HTTPStatus.OK,
-                    {"ok": True, "host": host_id, "path": norm_rel, "snapshot": snapshot, "validation": validate_content(norm_rel, content)},
+                    {
+                        "ok": True,
+                        "host": host_id,
+                        "path": norm_rel,
+                        "snapshot": snapshot,
+                        "history_count": _safe_history_count(root, norm_rel, host_id),
+                        "validation": validate_content(norm_rel, content),
+                    },
                 )
                 return
 
@@ -308,7 +472,9 @@ class EditorHandler(BaseHTTPRequestHandler):
                 host_id = str(body.get("host", "local")).strip() or "local"
                 if not rel or not version:
                     raise ValueError("文件路径和版本标识不能为空")
-                self._send_json(HTTPStatus.OK, restore_history_snapshot(root, rel, version, host_id=host_id))
+                result = restore_history_snapshot(root, rel, version, host_id=host_id)
+                result["history_count"] = _safe_history_count(root, result["path"], host_id)
+                self._send_json(HTTPStatus.OK, result)
                 return
 
             if parsed.path == "/api/history/lock":

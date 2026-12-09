@@ -1,4 +1,4 @@
-import { PINNED_HOST_VALUE, state, els, api, setStatus, isDirty, updateDirtyBadge, updateMobileFabPosition, showPane, setMobileSidebar, escapeHtml } from "./state.js";
+import { PINNED_HOST_VALUE, state, els, api, setStatus, isDirty, updateDirtyBadge, updateHistoryButtonState, updateMobileFabPosition, showPane, setMobileSidebar, setModalActive, escapeHtml } from "./state.js";
 import { syncAndRenderEditor, resetUndoHistory, pushUndoState, syncCommittedSnapshot, updateCursorPos, scheduleVirtualRender, runInFileFind, renderVirtualEditor, updateLineNumbers, getCurrentLineHeight } from "./editor.js";
 import { renderRulesTable, renderMarkdownPreview, switchMode } from "./rules.js";
 import { refreshHosts } from "./hosts.js";
@@ -289,6 +289,35 @@ export function applyValidation(v) {
 }
 
 
+const READONLY_LOCK_BTN_IDS = [
+  "btn-find",
+  "btn-comment",
+  "btn-uncomment",
+  "btn-indent",
+  "btn-outdent",
+  "btn-format",
+  "btn-save",
+  "btn-history",
+];
+
+function syncReadonlyToolbar(readonly) {
+  for (const id of READONLY_LOCK_BTN_IDS) {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = Boolean(readonly);
+  }
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    const m = btn.dataset.mode;
+    if (m === "code" || m === "rules") {
+      btn.disabled = Boolean(readonly);
+    }
+  });
+  if (readonly) {
+    if (els.btnUndo) els.btnUndo.disabled = true;
+    setModalActive(els.findBar, false);
+    if (els.statusCursor) els.statusCursor.textContent = "只读预览";
+  }
+}
+
 export async function openFile(path, targetLine = null, hostOverride = null) {
   const targetHost = hostOverride || state.currentHost;
   if (!targetHost) {
@@ -306,9 +335,9 @@ export async function openFile(path, targetLine = null, hostOverride = null) {
   }
   try {
     const data = await api(`/api/file?path=${encodeURIComponent(path)}&host=${encodeURIComponent(targetHost)}`);
+    const wasReadonly = Boolean(state.readonlyDoc);
     state.activeFileHost = targetHost;
     state.currentPath = data.path;
-    state.savedContent = data.content;
     state.rulesRenderLimit = 300;
     const hostObj = state.hosts.find((h) => h.id === targetHost);
     if (hostObj && hostObj.target_type === "file") {
@@ -319,6 +348,31 @@ export async function openFile(path, targetLine = null, hostOverride = null) {
       els.currentPath.textContent = data.path;
       els.currentPath.title = data.path;
     }
+
+    if (data.readonly) {
+      state.readonlyDoc = {
+        type: data.doc_type,
+        data: data.doc_data || null,
+        rawUrl: data.raw_url || "",
+        size: data.size || 0,
+      };
+      state.savedContent = "";
+      els.editor.value = "";
+      resetUndoHistory("");
+      syncReadonlyToolbar(true);
+      updateHistoryButtonState(0);
+      updateDirtyBadge();
+      renderTree();
+      applyValidation(data.validation);
+      await switchMode("preview");
+      setMobileSidebar(false);
+      return;
+    }
+
+    state.readonlyDoc = null;
+    if (wasReadonly) state.mode = "code";
+    syncReadonlyToolbar(false);
+    state.savedContent = data.content;
     els.editor.value = data.content;
     resetUndoHistory(data.content);
     if (els.codeWrapper) {
@@ -327,6 +381,7 @@ export async function openFile(path, targetLine = null, hostOverride = null) {
     }
     updateLineNumbers();
     updateDirtyBadge();
+    updateHistoryButtonState(data.history_count || 0);
     renderTree();
     applyValidation(data.validation);
     switchMode(state.mode);
@@ -360,7 +415,7 @@ export function jumpToLine(lineNum) {
 }
 
 export async function saveCurrentFile() {
-  if (!state.currentPath) return;
+  if (!state.currentPath || state.readonlyDoc) return;
   const targetHost = state.activeFileHost || state.currentHost;
   try {
     const data = await api("/api/file", {
@@ -369,6 +424,9 @@ export async function saveCurrentFile() {
     });
     state.savedContent = els.editor.value;
     updateDirtyBadge();
+    if (typeof data.history_count === "number") {
+      updateHistoryButtonState(data.history_count);
+    }
     applyValidation(data.validation);
     if (state.localWorkspaceEnabled && targetHost === "local") {
       await refreshGitStatus();
@@ -379,7 +437,7 @@ export async function saveCurrentFile() {
 }
 
 export async function validateCurrent() {
-  if (!state.currentPath) return;
+  if (!state.currentPath || state.readonlyDoc) return;
   try {
     const v = await api("/api/validate", {
       method: "POST",
@@ -392,7 +450,7 @@ export async function validateCurrent() {
 }
 
 export async function formatCurrent() {
-  if (!state.currentPath) return;
+  if (!state.currentPath || state.readonlyDoc) return;
   try {
     const data = await api("/api/format", {
       method: "POST",

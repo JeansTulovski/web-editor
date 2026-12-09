@@ -214,6 +214,18 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 }
 body.light .btn-system { color: #047857; border-color: rgba(4, 120, 87, 0.4); }
 body.light .btn-system.has-update { color: #b45309; }
+#btn-history.has-history {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #38bdf8;
+}
+#btn-history.has-history:hover { background: rgba(56, 189, 248, 0.24); }
+body.light #btn-history.has-history {
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.45);
+  color: #0369a1;
+}
+.btn:disabled, .mode-btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .update-dot {
   position: absolute;
   top: -3px;
@@ -345,6 +357,60 @@ body.light .btn-system.has-update { color: #b45309; }
 .md-preview { max-width: 820px; margin: 0 auto; line-height: 1.7; font-size: 14px; }
 .md-preview pre { background: var(--bg-elev); padding: 12px; border-radius: 8px; overflow-x: auto; border: 1px solid var(--border); }
 .md-preview code { font-family: var(--mono); background: var(--bg-elev); padding: 2px 5px; border-radius: 4px; }
+.preview-pane--pdf { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.preview-pane--pdf .md-preview { max-width: none; width: 100%; height: 100%; margin: 0; display: flex; flex-direction: column; }
+.doc-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+.preview-pane--pdf .doc-preview-bar { border-radius: 0; border-left: none; border-right: none; border-top: none; margin-bottom: 0; }
+.doc-preview-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.doc-type-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(59, 130, 246, 0.18);
+  color: var(--primary);
+}
+.doc-preview-actions { display: flex; align-items: center; gap: 8px; }
+.doc-preview-actions a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+.pdf-frame { flex: 1; width: 100%; min-height: 0; border: none; background: #1e293b; }
+.doc-preview { font-size: 14px; line-height: 1.7; }
+.doc-table-wrap { overflow-x: auto; margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; }
+.doc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.doc-table th, .doc-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); text-align: left; vertical-align: top; }
+.doc-table th:last-child, .doc-table td:last-child { border-right: none; }
+.doc-table tr:last-child td { border-bottom: none; }
+.doc-table th { background: var(--bg-elev); font-weight: 600; }
+.xlsx-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.xlsx-tab {
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.xlsx-tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.pptx-slide {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.pptx-slide-title { font-size: 12px; font-weight: 600; color: var(--primary); margin-bottom: 8px; }
+.doc-trunc-note { font-size: 12px; color: var(--warn); margin-top: 8px; }
 
 .statusbar {
   padding: 6px 14px;

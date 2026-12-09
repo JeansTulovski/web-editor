@@ -1,4 +1,4 @@
-import { state, els, api, setStatus, escapeHtml, updateDirtyBadge, isDirty, setModalActive } from "./state.js";
+import { state, els, api, setStatus, escapeHtml, updateDirtyBadge, updateHistoryButtonState, isDirty, setModalActive } from "./state.js";
 import { syncAndRenderEditor, pushUndoState, syncCommittedSnapshot, updateLineNumbers } from "./editor.js";
 import { validateCurrent, applyValidation } from "./files.js";
 import { renderRulesTable, renderMarkdownPreview } from "./rules.js";
@@ -317,6 +317,9 @@ async function restoreSnapshot(item) {
     syncCommittedSnapshot();
     updateLineNumbers();
     updateDirtyBadge();
+    if (typeof res.history_count === "number") {
+      updateHistoryButtonState(res.history_count);
+    }
     applyValidation(res.validation);
     if (state.mode === "rules") await renderRulesTable(true);
     if (state.mode === "preview") renderMarkdownPreview(els.editor.value);
@@ -446,8 +449,8 @@ function renderHistoryList() {
 }
 
 export async function openHistoryModal() {
-  if (!state.currentPath) {
-    setStatus("请先选择要查看历史版本的文件", "warn");
+  if (!state.currentPath || state.readonlyDoc) {
+    setStatus(state.readonlyDoc ? "只读文档不支持历史版本" : "请先选择要查看历史版本的文件", "warn");
     return;
   }
   els.historyPath.textContent = state.currentPath;
@@ -466,6 +469,7 @@ export async function openHistoryModal() {
     const data = await api(`/api/history?path=${encodeURIComponent(state.currentPath)}&host=${encodeURIComponent(historyState.targetHost)}`);
     const versions = data.versions || [];
     historyState.versions = versions;
+    updateHistoryButtonState(versions.length);
     els.historyList.innerHTML = "";
     if (!versions.length) {
       els.historyList.innerHTML = '<div class="muted" style="padding:12px;">暂无历史快照（修改并保存文件后会自动生成）</div>';

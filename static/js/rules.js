@@ -145,7 +145,139 @@ export function renderMarkdownPreview(text) {
   els.mdPreview.innerHTML = `<p>${html}</p>`;
 }
 
+function formatDocSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function renderOfficePreview(doc) {
+  if (!doc || !els.mdPreview) return;
+  const isPdf = doc.type === "pdf";
+  if (els.previewPane) {
+    els.previewPane.classList.toggle("preview-pane--pdf", isPdf);
+  }
+  const typeLabel = String(doc.type || "doc").toUpperCase();
+  const rawUrl = escapeHtml(doc.rawUrl || "");
+  const downloadUrl = rawUrl ? `${rawUrl}&download=1` : "";
+  const topBar = `
+    <div class="doc-preview-bar">
+      <div class="doc-preview-meta">
+        <span class="doc-type-badge">${escapeHtml(typeLabel)}</span>
+        <span class="muted">只读预览 · ${escapeHtml(formatDocSize(doc.size))}</span>
+      </div>
+      <div class="doc-preview-actions">
+        ${rawUrl ? `<a class="btn btn-sm" href="${rawUrl}" target="_blank" rel="noopener">新窗口打开</a>` : ""}
+        ${downloadUrl ? `<a class="btn btn-sm" href="${downloadUrl}">下载</a>` : ""}
+      </div>
+    </div>
+  `;
+
+  if (isPdf) {
+    els.mdPreview.innerHTML = `${topBar}<iframe class="pdf-frame" src="${rawUrl}" title="PDF 预览"></iframe>`;
+    return;
+  }
+
+  const data = doc.data || {};
+  if (doc.type === "docx") {
+    const blocks = Array.isArray(data.blocks) ? data.blocks : [];
+    const htmlBlocks = blocks.map((b) => {
+      if (b.kind === "heading") {
+        const lvl = Math.min(6, Math.max(1, Number(b.level) || 2));
+        return `<h${lvl}>${escapeHtml(b.text)}</h${lvl}>`;
+      }
+      if (b.kind === "table") {
+        const rows = Array.isArray(b.rows) ? b.rows : [];
+        const trs = rows
+          .map((row, idx) => {
+            const tag = idx === 0 ? "th" : "td";
+            const cells = row.map((c) => `<${tag}>${escapeHtml(c).replace(/\n/g, "<br>")}</${tag}>`).join("");
+            return `<tr>${cells}</tr>`;
+          })
+          .join("");
+        return `<div class="doc-table-wrap"><table class="doc-table">${trs}</table></div>`;
+      }
+      return `<p>${escapeHtml(b.text).replace(/\n/g, "<br>")}</p>`;
+    });
+    const body = htmlBlocks.length ? htmlBlocks.join("") : `<p class="muted">文档内容为空</p>`;
+    const trunc = data.truncated ? `<p class="doc-trunc-note">内容较长，仅展示前 ${blocks.length} 个段落/表格。</p>` : "";
+    els.mdPreview.innerHTML = `${topBar}<div class="doc-preview">${body}${trunc}</div>`;
+    return;
+  }
+
+  if (doc.type === "xlsx") {
+    const sheets = Array.isArray(data.sheets) ? data.sheets : [];
+    if (!sheets.length) {
+      els.mdPreview.innerHTML = `${topBar}<div class="doc-preview"><p class="muted">工作簿为空</p></div>`;
+      return;
+    }
+    const tabsHtml = sheets
+      .map((s, idx) => `<button type="button" class="xlsx-tab${idx === 0 ? " active" : ""}" data-sheet-idx="${idx}">${escapeHtml(s.name || `Sheet${idx + 1}`)}</button>`)
+      .join("");
+    els.mdPreview.innerHTML = `${topBar}<div class="doc-preview"><div class="xlsx-tabs">${tabsHtml}</div><div id="xlsx-sheet-body"></div></div>`;
+
+    const renderSheet = (idx) => {
+      const sheet = sheets[idx] || sheets[0];
+      const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
+      const bodyEl = els.mdPreview.querySelector("#xlsx-sheet-body");
+      if (!bodyEl) return;
+      if (!rows.length) {
+        bodyEl.innerHTML = `<p class="muted">当前工作表为空</p>`;
+        return;
+      }
+      const trs = rows
+        .map((row, rIdx) => {
+          const tag = rIdx === 0 ? "th" : "td";
+          const cells = row.map((c) => `<${tag}>${escapeHtml(c)}</${tag}>`).join("");
+          return `<tr>${cells}</tr>`;
+        })
+        .join("");
+      const trunc = sheet.truncated ? `<p class="doc-trunc-note">表格较大，仅展示前 ${rows.length} 行（最多 50 列）。</p>` : "";
+      bodyEl.innerHTML = `<div class="doc-table-wrap"><table class="doc-table xlsx-table">${trs}</table></div>${trunc}`;
+    };
+
+    renderSheet(0);
+    els.mdPreview.querySelectorAll(".xlsx-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        els.mdPreview.querySelectorAll(".xlsx-tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderSheet(Number(btn.dataset.sheetIdx) || 0);
+      });
+    });
+    return;
+  }
+
+  if (doc.type === "pptx") {
+    const slides = Array.isArray(data.slides) ? data.slides : [];
+    const cards = slides.map((s) => {
+      const lines = Array.isArray(s.lines) && s.lines.length
+        ? s.lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")
+        : `<p class="muted">（空白幻灯片）</p>`;
+      return `<div class="pptx-slide"><div class="pptx-slide-title">第 ${escapeHtml(s.index)} 页</div>${lines}</div>`;
+    });
+    const body = cards.length ? cards.join("") : `<p class="muted">演示文稿为空</p>`;
+    els.mdPreview.innerHTML = `${topBar}<div class="doc-preview">${body}</div>`;
+    return;
+  }
+
+  els.mdPreview.innerHTML = `${topBar}<div class="doc-preview"><p class="muted">暂不支持该格式预览</p></div>`;
+}
+
 export async function switchMode(mode) {
+  if (state.readonlyDoc) {
+    state.mode = "preview";
+    if (!state.currentPath) {
+      showPane("empty");
+      return;
+    }
+    showPane("preview");
+    renderOfficePreview(state.readonlyDoc);
+    return;
+  }
+  if (els.previewPane) {
+    els.previewPane.classList.remove("preview-pane--pdf");
+  }
   state.mode = mode;
   if (!state.currentPath) {
     showPane("empty");
