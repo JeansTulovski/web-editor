@@ -499,7 +499,9 @@ export function bindEditorEvents() {
   els.btnFontReset.addEventListener("click", () => applyEditorFontSize(DEFAULT_FONT_SIZE));
 
 // Event bindings
-els.editor.addEventListener("input", () => {
+let isComposing = false;
+
+function handleEditorInput() {
   const now = Date.now();
   if (els.editor.value !== lastCommittedSnapshot.value) {
     if (now - lastInputSnapTime > 400 || state.undoStack.length === 0) {
@@ -513,6 +515,42 @@ els.editor.addEventListener("input", () => {
   updateDirtyBadge();
   updateCursorPos();
   scheduleAutoValidate();
+}
+
+els.editor.addEventListener("compositionstart", () => {
+  isComposing = true;
+});
+els.editor.addEventListener("compositionend", () => {
+  isComposing = false;
+  handleEditorInput();
+});
+els.editor.addEventListener("input", () => {
+  if (isComposing) {
+    scheduleVirtualRender();
+    updateCursorPos();
+    return;
+  }
+  handleEditorInput();
+});
+document.addEventListener("selectionchange", () => {
+  if (document.activeElement === els.editor) {
+    saveEditorSelection();
+    updateCursorPos();
+  }
+});
+els.editor.addEventListener("paste", (e) => {
+  if (els.editor.tagName === "TEXTAREA" || els.editor.contentEditable === "plaintext-only") return;
+  e.preventDefault();
+  const text = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
+  const inserted = document.execCommand && document.execCommand("insertText", false, text);
+  if (!inserted) {
+    const start = els.editor.selectionStart || 0;
+    const end = els.editor.selectionEnd || 0;
+    const val = els.editor.value;
+    els.editor.value = val.slice(0, start) + text + val.slice(end);
+    els.editor.setSelectionRange(start + text.length, start + text.length);
+    handleEditorInput();
+  }
 });
 els.editor.addEventListener("click", () => {
   saveEditorSelection();
@@ -535,6 +573,19 @@ let scrollVirtualRaf = 0;
   }
 }, { passive: true });
 els.editor.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing && !isComposing && els.editor.tagName !== "TEXTAREA") {
+    e.preventDefault();
+    const inserted = document.execCommand && document.execCommand("insertText", false, "\n");
+    if (!inserted) {
+      const start = els.editor.selectionStart || 0;
+      const end = els.editor.selectionEnd || 0;
+      const val = els.editor.value;
+      els.editor.value = val.slice(0, start) + "\n" + val.slice(end);
+      els.editor.setSelectionRange(start + 1, start + 1);
+      handleEditorInput();
+    }
+    return;
+  }
   if (e.key === "Tab") {
     e.preventDefault();
     applyIndent(e.shiftKey);

@@ -302,9 +302,14 @@ body.light .btn-system.has-update { color: #b45309; }
   -webkit-appearance: none;
   appearance: none;
   border-radius: 0;
+  -webkit-user-modify: read-write-plaintext-only;
+  -webkit-user-select: text;
+  user-select: text;
+  overflow-wrap: normal;
+  word-break: normal;
   z-index: 2;
 }
-.code-editor::selection { background: rgba(59, 130, 246, 0.32); }
+.code-editor::selection, .code-editor *::selection { background: rgba(59, 130, 246, 0.32); }
 .hl-line { display: block; height: var(--editor-line-height); line-height: var(--editor-line-height); min-width: 100%; }
 .hl-line-err { background: var(--hl-err-bg); }
 .hl-line-warn { background: var(--hl-warn-bg); }
