@@ -1,4 +1,4 @@
-import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, updateDirtyBadge, updateHistoryButtonState, isDirty, setModalActive } from "./state.js";
+import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, updateDirtyBadge, updateHistoryButtonState, isDirty, setModalActive, bindBackdropClose } from "./state.js";
 import { syncAndRenderEditor, pushUndoState, syncCommittedSnapshot, updateLineNumbers } from "./editor.js";
 import { validateCurrent, applyValidation } from "./files.js";
 import { renderRulesTable, renderMarkdownPreview } from "./rules.js";
@@ -548,9 +548,7 @@ function ensureGitModal() {
   els.gitLog = node.querySelector("#git-log");
 
   node.querySelector("#btn-git-close").addEventListener("click", closeGitModal);
-  node.addEventListener("click", (e) => {
-    if (e.target === node) closeGitModal();
-  });
+  bindBackdropClose(node, closeGitModal);
   node.querySelector("#btn-git-commit").addEventListener("click", () => doGitSync(false));
   node.querySelector("#btn-git-push").addEventListener("click", () => doGitSync(true));
   return node;
@@ -645,9 +643,7 @@ els.btnHistoryClear.addEventListener("click", async () => {
 });
 document.getElementById("btn-history-close").addEventListener("click", () => els.historyModal.classList.add("hidden"));
 document.getElementById("btn-history-close-footer").addEventListener("click", () => els.historyModal.classList.add("hidden"));
-els.historyModal.addEventListener("click", (e) => {
-  if (e.target === els.historyModal) els.historyModal.classList.add("hidden");
-});
+bindBackdropClose(els.historyModal, () => els.historyModal.classList.add("hidden"));
 
 document.getElementById("btn-copy-update-cmd").addEventListener("click", async () => {
   try {
@@ -666,9 +662,7 @@ document.getElementById("btn-update").addEventListener("click", async () => {
 document.getElementById("btn-update-refresh").addEventListener("click", () => checkAppUpdate(true));
 document.getElementById("btn-update-close").addEventListener("click", () => els.updateModal.classList.add("hidden"));
 document.getElementById("btn-update-close-footer").addEventListener("click", () => els.updateModal.classList.add("hidden"));
-els.updateModal.addEventListener("click", (e) => {
-  if (e.target === els.updateModal) els.updateModal.classList.add("hidden");
-});
+bindBackdropClose(els.updateModal, () => els.updateModal.classList.add("hidden"));
 
 // Remote command execution modal
 let execModalNode = null;
@@ -842,9 +836,7 @@ function ensureExecModal() {
   execModalNode = node;
 
   node.querySelector("#btn-exec-close").addEventListener("click", closeExecModal);
-  node.addEventListener("click", (e) => {
-    if (e.target === node) closeExecModal();
-  });
+  bindBackdropClose(node, closeExecModal);
   const inputEl = node.querySelector("#exec-cmd-input");
   const runBtn = node.querySelector("#btn-exec-run");
   runBtn.addEventListener("click", () => {

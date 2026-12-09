@@ -1,4 +1,4 @@
-import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, isDirty, updateDirtyBadge, showPane, setModalActive } from "./state.js";
+import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, isDirty, updateDirtyBadge, showPane, setModalActive, bindBackdropClose } from "./state.js";
 import { refreshFiles, openFile } from "./files.js";
 import { updateLineNumbers } from "./editor.js";
 import { refreshGitStatus } from "./modals.js";
@@ -373,9 +373,7 @@ function ensureHostsModal() {
   els.btnHostSaveCopy = node.querySelector("#btn-host-save-copy");
 
   node.querySelector("#btn-hosts-close").addEventListener("click", closeHostsModal);
-  node.addEventListener("click", (e) => {
-    if (e.target === node) closeHostsModal();
-  });
+  bindBackdropClose(node, closeHostsModal);
   els.hostAuthType.addEventListener("change", toggleHostAuthFields);
   if (els.hostTargetType) els.hostTargetType.addEventListener("change", toggleHostTargetFields);
   const btnAdd = node.querySelector("#btn-host-add");

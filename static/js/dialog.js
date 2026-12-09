@@ -1,4 +1,4 @@
-import { setModalActive } from "./state.js";
+import { setModalActive, bindBackdropClose } from "./state.js";
 
 let bound = false;
 let activeResolve = null;
@@ -37,9 +37,7 @@ function ensureBound() {
   d.btnOk.addEventListener("click", () => closeDialog(true));
   d.btnCancel.addEventListener("click", () => closeDialog(false));
   d.btnClose.addEventListener("click", () => closeDialog(false));
-  d.modal.addEventListener("click", (e) => {
-    if (e.target === d.modal) closeDialog(false);
-  });
+  bindBackdropClose(d.modal, () => closeDialog(false));
   d.input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();

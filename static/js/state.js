@@ -216,6 +216,20 @@ export function setModalActive(modalEl, active) {
   });
 }
 
+export function bindBackdropClose(modalEl, onClose) {
+  if (!modalEl) return;
+  let startedOnBackdrop = false;
+  modalEl.addEventListener("mousedown", (e) => {
+    startedOnBackdrop = e.target === modalEl;
+  });
+  modalEl.addEventListener("click", (e) => {
+    if (startedOnBackdrop && e.target === modalEl) {
+      onClose();
+    }
+    startedOnBackdrop = false;
+  });
+}
+
 // Isolate hidden panels/modals and collapsed mobile sidebar inputs on initial load.
 setModalActive(els.findBar, false);
 setModalActive(els.rulesPane, false);
