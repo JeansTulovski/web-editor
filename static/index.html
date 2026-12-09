@@ -67,6 +67,7 @@
           <button id="btn-format" class="btn">格式化</button>
           <button id="btn-save" class="btn btn-primary">保存</button>
           <button id="btn-history" class="btn">历史版本</button>
+          <button id="btn-exec" class="btn" title="在当前远程主机执行单条命令">命令</button>
           <button id="btn-git" class="btn">Git <span id="git-badge" class="git-badge"></span></button>
           <span class="toolbar-divider" aria-hidden="true"></span>
           <button id="btn-update" class="btn btn-system" title="检查版本更新">版本更新<span id="update-dot" class="update-dot hidden"></span></button>
@@ -295,6 +296,10 @@
             <span class="field-label">忽略目录/路径（逗号分隔，仅隐藏显示不删除远程文件）</span>
             <input id="host-ignore-paths" type="text" placeholder="例如：logs, cache, sub/tmp" autocomplete="off">
           </div>
+          <div class="form-row">
+            <span class="field-label">快捷命令（可选，每行一条：<code>按钮名 | 命令</code> 或直接写命令）</span>
+            <textarea id="host-quick-commands" class="host-quick-commands" rows="3" placeholder="例如：&#10;重载配置 | nginx -s reload&#10;查看状态 | systemctl status mihomo --no-pager" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+          </div>
           <div id="host-test-msg" class="muted hidden"></div>
           <div class="modal-footer" style="padding:10px 0 0; border-top:none;">
             <button type="button" id="btn-host-reset" class="btn">清空</button>
@@ -347,6 +352,43 @@
       </div>
     </div>
   </div>
+
+  <template id="exec-modal-tpl">
+    <div id="exec-modal" class="modal hidden" inert>
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <div>
+            <h3 style="margin:0;">远程命令执行</h3>
+            <div id="exec-target-info" class="muted" style="font-size:12px;margin-top:2px;"></div>
+          </div>
+          <button id="btn-exec-close" class="icon-btn" type="button">✕</button>
+        </div>
+        <div class="modal-body">
+          <div id="exec-disabled-banner" class="exec-banner hidden"></div>
+          <div id="exec-quick-section" class="exec-quick-section hidden">
+            <div class="field-label" style="margin-bottom:6px;">快捷命令（点击前需二次确认）</div>
+            <div id="exec-quick-list" class="exec-quick-list"></div>
+          </div>
+          <div class="exec-input-row">
+            <input id="exec-cmd-input" type="text" placeholder="输入要执行的单条命令（回车执行）..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+            <button id="btn-exec-run" class="btn btn-primary" type="button">执行</button>
+          </div>
+          <div id="exec-history-wrap" class="exec-history-wrap hidden">
+            <div class="field-label" style="margin-bottom:4px;">最近执行</div>
+            <div id="exec-history-list" class="exec-history-list"></div>
+          </div>
+          <div class="exec-output-header">
+            <div id="exec-meta" class="exec-meta muted">就绪</div>
+            <div class="history-actions">
+              <button id="btn-exec-copy" class="btn btn-sm" type="button">复制输出</button>
+              <button id="btn-exec-clear" class="btn btn-sm" type="button">清空</button>
+            </div>
+          </div>
+          <pre id="exec-output" class="exec-output">输入命令或点击上方快捷命令开始执行...</pre>
+        </div>
+      </div>
+    </div>
+  </template>
 
   <script src="/highlight.js"></script>
   <script type="module" src="/js/main.js"></script>

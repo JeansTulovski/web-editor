@@ -685,6 +685,178 @@ class WebEditorTests(unittest.TestCase):
                     else:
                         os.environ[k] = v
 
+    def test_quick_commands_parsing_and_host_persistence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp).resolve()
+            saved = remote_hosts.upsert_host(
+                data_dir,
+                {
+                    "name": "Router",
+                    "host": "192.168.1.1",
+                    "username": "root",
+                    "password": "secret",
+                    "target_type": "dir",
+                    "root_dir": "/etc/mihomo",
+                    "quick_commands": "重载 | mihomo -t | grep ok\n\n  uptime  \n",
+                },
+            )
+            self.assertEqual(
+                saved["quick_commands"],
+                [
+                    {"label": "重载", "command": "mihomo -t | grep ok"},
+                    {"label": "uptime", "command": "uptime"},
+                ],
+            )
+            listed = remote_hosts.list_hosts(data_dir)
+            self.assertEqual(listed[0]["quick_commands"], saved["quick_commands"])
+
+    def test_exec_remote_command_cwd_and_truncation(self):
+        seen_cmds = []
+
+        class FakeChan:
+            def __init__(self, out_bytes, err_bytes, code):
+                self._out = out_bytes
+                self._err = err_bytes
+                self._code = code
+
+            def recv_ready(self):
+                return bool(self._out)
+
+            def recv(self, n):
+                chunk = self._out[:n]
+                self._out = self._out[n:]
+                return chunk
+
+            def recv_stderr_ready(self):
+                return bool(self._err)
+
+            def recv_stderr(self, n):
+                chunk = self._err[:n]
+                self._err = self._err[n:]
+                return chunk
+
+            def exit_status_ready(self):
+                return True
+
+            def recv_exit_status(self):
+                return self._code
+
+            def close(self):
+                pass
+
+        class FakeStream:
+            def __init__(self, chan):
+                self.channel = chan
+
+        class FakeStdin:
+            def close(self):
+                pass
+
+        class FakeClient:
+            def __init__(self, out_bytes=b"ok\n", err_bytes=b"", code=0):
+                self._chan = FakeChan(out_bytes, err_bytes, code)
+
+            def exec_command(self, cmd, timeout=30):
+                seen_cmds.append(cmd)
+                return FakeStdin(), FakeStream(self._chan), FakeStream(self._chan)
+
+            def close(self):
+                pass
+
+        dir_host = {"name": "DirHost", "target_type": "dir", "root_dir": "/etc/mihomo"}
+        file_host = {"name": "FileHost", "target_type": "file", "root_dir": "/etc/mihomo/config.yaml"}
+
+        with patch("remote_hosts._connect_ssh_client", return_value=FakeClient(b"hello\n", b"warn\n", 0)):
+            res1 = remote_hosts.exec_remote_command(dir_host, "ls -la")
+        self.assertEqual(res1["cwd"], "/etc/mihomo")
+        self.assertEqual(res1["exit_code"], 0)
+        self.assertEqual(res1["stdout"], "hello\n")
+        self.assertEqual(res1["stderr"], "warn\n")
+        self.assertIn("cd -- /etc/mihomo && ls -la", seen_cmds[-1])
+
+        with patch("remote_hosts._connect_ssh_client", return_value=FakeClient(b"0123456789", b"", 0)):
+            res2 = remote_hosts.exec_remote_command(file_host, "cat config.yaml", max_output_bytes=5)
+        self.assertEqual(res2["cwd"], "/etc/mihomo")
+        self.assertTrue(res2["truncated"])
+        self.assertEqual(res2["stdout"], "01234")
+
+    def test_api_exec_security_gate(self):
+        import json
+        import os
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            saved = remote_hosts.upsert_host(
+                root,
+                {
+                    "name": "Box",
+                    "host": "10.0.0.1",
+                    "username": "root",
+                    "password": "pw",
+                    "target_type": "dir",
+                    "root_dir": "/etc",
+                },
+            )
+            server = ThreadingHTTPServer(("127.0.0.1", 0), app.EditorHandler)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            old_env = {
+                "DATA_DIR": os.environ.get("DATA_DIR"),
+                "EDITOR_PASSWORD": os.environ.get("EDITOR_PASSWORD"),
+                "ENABLE_REMOTE_EXEC": os.environ.get("ENABLE_REMOTE_EXEC"),
+            }
+            os.environ["DATA_DIR"] = str(root)
+            os.environ["EDITOR_PASSWORD"] = ""
+            os.environ["ENABLE_REMOTE_EXEC"] = "false"
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/exec",
+                    data=json.dumps({"host": saved["id"], "command": "uptime"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req)
+                self.assertEqual(ctx.exception.code, 403)
+
+                os.environ["ENABLE_REMOTE_EXEC"] = "true"
+                fake_res = {
+                    "ok": True,
+                    "host": "Box",
+                    "cwd": "/etc",
+                    "command": "uptime",
+                    "exit_code": 0,
+                    "timed_out": False,
+                    "truncated": False,
+                    "duration_ms": 12,
+                    "stdout": "up 1 day\n",
+                    "stderr": "",
+                }
+                with patch("remote_hosts.exec_remote_command", return_value=fake_res):
+                    req2 = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/exec",
+                        data=json.dumps({"host": saved["id"], "command": "uptime"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req2) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(body["exit_code"], 0)
+                self.assertEqual(body["stdout"], "up 1 day\n")
+            finally:
+                server.shutdown()
+                server.server_close()
+                for k, v in old_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

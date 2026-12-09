@@ -9,6 +9,7 @@ export async function refreshHosts(preferPinned = false) {
     const data = await api("/api/hosts");
     state.hosts = data.hosts || [];
     state.localWorkspaceEnabled = Boolean(data.local_workspace_enabled);
+    state.remoteExecEnabled = Boolean(data.remote_exec_enabled);
     els.btnGit.classList.toggle("hidden", !state.localWorkspaceEnabled);
 
     const fileHosts = state.hosts.filter((h) => h.target_type === "file");
@@ -109,6 +110,7 @@ export function resetHostForm() {
   els.hostKeyPath.value = "";
   els.hostPassphrase.value = "";
   els.hostIgnorePaths.value = "";
+  if (els.hostQuickCommands) els.hostQuickCommands.value = "";
   els.hostTestMsg.classList.add("hidden");
   if (els.btnHostSave) els.btnHostSave.textContent = "保存主机";
   if (els.btnHostSaveCopy) els.btnHostSaveCopy.classList.add("hidden");
@@ -130,6 +132,12 @@ export function fillHostFormFromRecord(h, asCopy = false) {
   els.hostKeyPath.value = h.key_path || "";
   els.hostPassphrase.value = "";
   els.hostIgnorePaths.value = (h.ignore_paths || []).join(", ");
+  if (els.hostQuickCommands) {
+    els.hostQuickCommands.value = (h.quick_commands || [])
+      .map((q) => (q.label && q.label !== q.command ? `${q.label} | ${q.command}` : q.command || ""))
+      .filter(Boolean)
+      .join("\n");
+  }
   if (asCopy) {
     els.hostTestMsg.textContent = `正在基于「${h.name}」复制，留空凭据将自动继承原值`;
     els.hostTestMsg.style.color = "var(--muted)";
@@ -166,6 +174,7 @@ export function collectHostPayload(overrides = {}) {
     target_type: targetType,
     root_dir: els.hostRootDir.value.trim() || "/",
     ignore_paths: targetType === "file" ? "" : els.hostIgnorePaths.value.trim(),
+    quick_commands: els.hostQuickCommands ? els.hostQuickCommands.value : "",
   };
 }
 
@@ -333,6 +342,7 @@ function ensureHostsModal() {
   els.hostKeyPath = node.querySelector("#host-key-path");
   els.hostPassphrase = node.querySelector("#host-key-cred");
   els.hostIgnorePaths = node.querySelector("#host-ignore-paths");
+  els.hostQuickCommands = node.querySelector("#host-quick-commands");
   els.hostTestMsg = node.querySelector("#host-test-msg");
   els.btnHostSave = node.querySelector("#btn-host-save");
   els.btnHostSaveCopy = node.querySelector("#btn-host-save-copy");

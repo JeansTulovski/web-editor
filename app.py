@@ -30,6 +30,7 @@ HISTORY_DIR_NAME = workspace.HISTORY_DIR_NAME
 get_data_dir = workspace.get_data_dir
 get_auth_password = workspace.get_auth_password
 is_local_workspace_enabled = workspace.is_local_workspace_enabled
+is_remote_exec_enabled = workspace.is_remote_exec_enabled
 _require_local_workspace_enabled = workspace._require_local_workspace_enabled
 _ensure_not_history_path = workspace._ensure_not_history_path
 IGNORE_NAMES = workspace.IGNORE_NAMES
@@ -128,6 +129,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                     "hosts": remote_hosts.list_hosts(root),
                     "paramiko_enabled": remote_hosts.is_paramiko_available(),
                     "local_workspace_enabled": is_local_workspace_enabled(),
+                    "remote_exec_enabled": is_remote_exec_enabled(),
                 },
             )
             return
@@ -420,6 +422,22 @@ class EditorHandler(BaseHTTPRequestHandler):
                 rel = str(body.get("path", "")).strip()
                 item, created = remote_hosts.pin_remote_file(root, host_id, rel)
                 self._send_json(HTTPStatus.OK, {"ok": True, "host": item, "created": created})
+                return
+
+            if parsed.path == "/api/exec":
+                if not is_remote_exec_enabled():
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "为保障安全，远程命令执行需配置 EDITOR_PASSWORD 或设置环境变量 ENABLE_REMOTE_EXEC=true"},
+                    )
+                    return
+                host_id = str(body.get("host") or "").strip()
+                command = str(body.get("command") or "").strip()
+                if not host_id or host_id == "local":
+                    raise ValueError("请选择远程主机或远程快捷文件后再执行命令")
+                host_cfg = remote_hosts.get_host_by_id(root, host_id)
+                result = remote_hosts.exec_remote_command(host_cfg, command)
+                self._send_json(HTTPStatus.OK, result)
                 return
 
             if parsed.path == "/api/file":

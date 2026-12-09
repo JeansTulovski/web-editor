@@ -1,4 +1,4 @@
-import { state, els, api, setStatus, escapeHtml, updateDirtyBadge, updateHistoryButtonState, isDirty, setModalActive } from "./state.js";
+import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, updateDirtyBadge, updateHistoryButtonState, isDirty, setModalActive } from "./state.js";
 import { syncAndRenderEditor, pushUndoState, syncCommittedSnapshot, updateLineNumbers } from "./editor.js";
 import { validateCurrent, applyValidation } from "./files.js";
 import { renderRulesTable, renderMarkdownPreview } from "./rules.js";
@@ -669,5 +669,233 @@ document.getElementById("btn-update-close-footer").addEventListener("click", () 
 els.updateModal.addEventListener("click", (e) => {
   if (e.target === els.updateModal) els.updateModal.classList.add("hidden");
 });
+
+// Remote command execution modal
+let execModalNode = null;
+let execRunning = false;
+let activeExecHost = null;
+
+function resolveExecTargetHost() {
+  if (state.activeFileHost && state.activeFileHost !== "local") {
+    const h = state.hosts.find((item) => item.id === state.activeFileHost);
+    if (h) return h;
+  }
+  if (state.currentHost && state.currentHost !== "local" && state.currentHost !== PINNED_HOST_VALUE) {
+    const h = state.hosts.find((item) => item.id === state.currentHost);
+    if (h) return h;
+  }
+  return null;
+}
+
+function getExecCwd(hostObj) {
+  const root = (hostObj && hostObj.root_dir) || "/";
+  if (hostObj && hostObj.target_type === "file") {
+    const idx = root.lastIndexOf("/");
+    return idx > 0 ? root.slice(0, idx) : "/";
+  }
+  return root;
+}
+
+function getExecHistory(hostId) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`editor-exec-history-${hostId}`) || "[]");
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === "string" && x.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pushExecHistory(hostId, cmd) {
+  const trimmed = String(cmd || "").trim();
+  if (!trimmed) return;
+  const next = [trimmed, ...getExecHistory(hostId).filter((x) => x !== trimmed)].slice(0, 15);
+  try {
+    localStorage.setItem(`editor-exec-history-${hostId}`, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function closeExecModal() {
+  if (!execModalNode) return;
+  setModalActive(execModalNode, false);
+  execModalNode.remove();
+}
+
+function renderExecHistory(node, hostId) {
+  const wrap = node.querySelector("#exec-history-wrap");
+  const listEl = node.querySelector("#exec-history-list");
+  const inputEl = node.querySelector("#exec-cmd-input");
+  const items = getExecHistory(hostId);
+  listEl.innerHTML = "";
+  if (!items.length) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  for (const cmd of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "exec-history-chip";
+    btn.textContent = cmd;
+    btn.title = cmd;
+    btn.addEventListener("click", () => {
+      inputEl.value = cmd;
+      inputEl.focus();
+    });
+    listEl.appendChild(btn);
+  }
+}
+
+function renderExecQuickCommands(node, hostObj) {
+  const sec = node.querySelector("#exec-quick-section");
+  const listEl = node.querySelector("#exec-quick-list");
+  const cmds = Array.isArray(hostObj.quick_commands) ? hostObj.quick_commands : [];
+  listEl.innerHTML = "";
+  if (!cmds.length) {
+    sec.classList.add("hidden");
+    return;
+  }
+  sec.classList.remove("hidden");
+  const cwd = getExecCwd(hostObj);
+  for (const item of cmds) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn exec-quick-btn";
+    btn.textContent = item.label || item.command;
+    btn.title = item.command;
+    btn.addEventListener("click", async () => {
+      if (execRunning) return;
+      const ok = await showConfirm({
+        title: "确认执行快捷命令",
+        message: `目标主机：${hostObj.name} (${hostObj.username}@${hostObj.host})\n工作目录：${cwd}\n\n命令：${item.command}`,
+        confirmText: "立即执行",
+      });
+      if (!ok) return;
+      const inputEl = node.querySelector("#exec-cmd-input");
+      if (inputEl) inputEl.value = item.command;
+      await runRemoteExec(node, hostObj, item.command);
+    });
+    listEl.appendChild(btn);
+  }
+}
+
+async function runRemoteExec(node, hostObj, command) {
+  const cmd = String(command || "").trim();
+  if (!cmd) {
+    setStatus("请输入要执行的命令", "warn");
+    return;
+  }
+  if (!state.remoteExecEnabled) {
+    setStatus("未启用远程命令执行，请配置 EDITOR_PASSWORD 或 ENABLE_REMOTE_EXEC=true", "warn");
+    return;
+  }
+  if (execRunning) return;
+
+  const runBtn = node.querySelector("#btn-exec-run");
+  const metaEl = node.querySelector("#exec-meta");
+  const outEl = node.querySelector("#exec-output");
+  execRunning = true;
+  if (runBtn) runBtn.disabled = true;
+  node.querySelectorAll(".exec-quick-btn").forEach((b) => { b.disabled = true; });
+  metaEl.innerHTML = `<span class="exec-badge exec-badge-warn">执行中...</span> <span>${escapeHtml(cmd)}</span>`;
+  outEl.textContent = "正在连接远程主机并执行命令...";
+
+  try {
+    const res = await api("/api/exec", {
+      method: "POST",
+      body: JSON.stringify({ host: hostObj.id, command: cmd }),
+    });
+    pushExecHistory(hostObj.id, cmd);
+    renderExecHistory(node, hostObj.id);
+
+    let badge = "";
+    if (res.timed_out) {
+      badge = `<span class="exec-badge exec-badge-warn">执行超时</span>`;
+    } else if (res.exit_code === 0) {
+      badge = `<span class="exec-badge exec-badge-ok">退出码 0</span>`;
+    } else {
+      badge = `<span class="exec-badge exec-badge-err">退出码 ${Number(res.exit_code)}</span>`;
+    }
+    const truncHint = res.truncated ? ` <span class="exec-badge exec-badge-warn">输出已截断</span>` : "";
+    metaEl.innerHTML = `${badge}${truncHint} <span>耗时 ${Number(res.duration_ms || 0)} ms · 目录 ${escapeHtml(res.cwd || "/")}</span>`;
+
+    const parts = [];
+    if (res.stdout) parts.push(res.stdout);
+    if (res.stderr) parts.push(`${res.stdout ? "\n" : ""}[stderr]\n${res.stderr}`);
+    outEl.textContent = parts.length ? parts.join("") : "（命令执行完成，无输出）";
+  } catch (err) {
+    metaEl.innerHTML = `<span class="exec-badge exec-badge-err">执行失败</span>`;
+    outEl.textContent = err.message || "执行失败";
+  } finally {
+    execRunning = false;
+    if (runBtn) runBtn.disabled = false;
+    node.querySelectorAll(".exec-quick-btn").forEach((b) => { b.disabled = false; });
+  }
+}
+
+function ensureExecModal() {
+  if (execModalNode) return execModalNode;
+  const tpl = document.getElementById("exec-modal-tpl");
+  if (!tpl || !tpl.content || !tpl.content.firstElementChild) return null;
+  const node = tpl.content.firstElementChild.cloneNode(true);
+  execModalNode = node;
+
+  node.querySelector("#btn-exec-close").addEventListener("click", closeExecModal);
+  node.addEventListener("click", (e) => {
+    if (e.target === node) closeExecModal();
+  });
+  const inputEl = node.querySelector("#exec-cmd-input");
+  const runBtn = node.querySelector("#btn-exec-run");
+  runBtn.addEventListener("click", () => {
+    if (activeExecHost) runRemoteExec(node, activeExecHost, inputEl.value);
+  });
+  inputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (activeExecHost) runRemoteExec(node, activeExecHost, inputEl.value);
+    }
+  });
+  node.querySelector("#btn-exec-clear").addEventListener("click", () => {
+    node.querySelector("#exec-meta").textContent = "就绪";
+    node.querySelector("#exec-output").textContent = "";
+  });
+  node.querySelector("#btn-exec-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(node.querySelector("#exec-output").textContent || "");
+      setStatus("已复制命令输出", "ok");
+    } catch {
+      setStatus("复制失败，请手动复制", "warn");
+    }
+  });
+  return node;
+}
+
+if (els.btnExec) {
+  els.btnExec.addEventListener("click", () => {
+    const hostObj = resolveExecTargetHost();
+    if (!hostObj) {
+      setStatus("请先选择远程主机或打开远程快捷文件", "warn");
+      return;
+    }
+    const node = ensureExecModal();
+    if (!node) return;
+    activeExecHost = hostObj;
+    node.querySelector("#exec-target-info").textContent = `${hostObj.name} (${hostObj.username}@${hostObj.host}) · 工作目录 ${getExecCwd(hostObj)}`;
+    const banner = node.querySelector("#exec-disabled-banner");
+    if (!state.remoteExecEnabled) {
+      banner.textContent = "安全提示：当前未配置 EDITOR_PASSWORD，且未设置 ENABLE_REMOTE_EXEC=true，远程命令执行已禁用。";
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+    renderExecQuickCommands(node, hostObj);
+    renderExecHistory(node, hostObj.id);
+    if (!node.parentNode) document.body.appendChild(node);
+    setModalActive(node, true);
+    const inputEl = node.querySelector("#exec-cmd-input");
+    if (inputEl) inputEl.focus();
+  });
+}
 
 }

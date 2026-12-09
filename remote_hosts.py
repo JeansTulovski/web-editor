@@ -7,6 +7,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import stat
 import threading
 import time
@@ -31,6 +32,8 @@ MAX_REMOTE_TREE_SECONDS = 8.0
 MAX_REMOTE_SEARCH_FILE_SIZE = 1024 * 1024
 DEFAULT_MAX_FILE_SIZE_MB = 10
 DEFAULT_MAX_PREVIEW_FILE_SIZE_MB = 20
+DEFAULT_EXEC_TIMEOUT_SECONDS = 30
+DEFAULT_EXEC_MAX_OUTPUT_KB = 256
 SFTP_POOL_TTL = 60.0
 SFTP_POOL_MAX_PER_KEY = 2
 _SFTP_POOL_LOCK = threading.Lock()
@@ -57,6 +60,28 @@ def get_max_preview_file_size_bytes() -> int:
         return (val if val > 0 else DEFAULT_MAX_PREVIEW_FILE_SIZE_MB) * 1024 * 1024
     except ValueError:
         return DEFAULT_MAX_PREVIEW_FILE_SIZE_MB * 1024 * 1024
+
+
+def get_exec_timeout_seconds() -> int:
+    raw = os.environ.get("EXEC_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_EXEC_TIMEOUT_SECONDS
+    try:
+        val = int(raw)
+        return max(1, min(300, val))
+    except ValueError:
+        return DEFAULT_EXEC_TIMEOUT_SECONDS
+
+
+def get_exec_max_output_bytes() -> int:
+    raw = os.environ.get("EXEC_MAX_OUTPUT_KB", "").strip()
+    if not raw:
+        return DEFAULT_EXEC_MAX_OUTPUT_KB * 1024
+    try:
+        val = int(raw)
+        return max(8, min(4096, val)) * 1024
+    except ValueError:
+        return DEFAULT_EXEC_MAX_OUTPUT_KB * 1024
 
 
 def is_paramiko_available() -> bool:
@@ -111,6 +136,51 @@ def _parse_ignore_paths(raw: Any) -> list[str]:
     return result
 
 
+def _parse_quick_commands(raw: Any) -> list[dict[str, str]]:
+    result: list[dict[str, str]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict):
+                cmd = str(item.get("command", "")).strip()
+                if not cmd:
+                    continue
+                label = str(item.get("label", "")).strip() or cmd
+                result.append({"label": label, "command": cmd})
+            elif isinstance(item, str):
+                line = item.strip()
+                if not line:
+                    continue
+                if "|" in line:
+                    left, right = line.split("|", 1)
+                    cmd = right.strip()
+                    label = left.strip()
+                    if cmd:
+                        result.append({"label": label or cmd, "command": cmd})
+                        continue
+                result.append({"label": line, "command": line})
+            if len(result) >= 50:
+                break
+        return result
+    if isinstance(raw, str):
+        for raw_line in raw.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if "|" in line:
+                left, right = line.split("|", 1)
+                cmd = right.strip()
+                label = left.strip()
+                if cmd:
+                    result.append({"label": label or cmd, "command": cmd})
+                else:
+                    result.append({"label": line, "command": line})
+            else:
+                result.append({"label": line, "command": line})
+            if len(result) >= 50:
+                break
+    return result
+
+
 def sanitize_host(h: dict[str, Any]) -> dict[str, Any]:
     target_type = h.get("target_type", "dir")
     if target_type not in VALID_TARGET_TYPES:
@@ -126,6 +196,7 @@ def sanitize_host(h: dict[str, Any]) -> dict[str, Any]:
         "target_type": target_type,
         "root_dir": h.get("root_dir", "/"),
         "ignore_paths": _parse_ignore_paths(h.get("ignore_paths")),
+        "quick_commands": _parse_quick_commands(h.get("quick_commands")),
         "has_password": bool(h.get("password")),
         "has_passphrase": bool(h.get("passphrase")),
     }
@@ -211,6 +282,13 @@ def _normalize_host_payload(
     else:
         ignore_paths = []
 
+    if "quick_commands" in payload:
+        quick_commands = _parse_quick_commands(payload.get("quick_commands"))
+    elif existing:
+        quick_commands = _parse_quick_commands(existing.get("quick_commands"))
+    else:
+        quick_commands = []
+
     return {
         "id": host_id,
         "name": name,
@@ -224,6 +302,7 @@ def _normalize_host_payload(
         "target_type": target_type,
         "root_dir": root_dir,
         "ignore_paths": ignore_paths,
+        "quick_commands": quick_commands,
     }
 
 
@@ -309,6 +388,7 @@ def pin_remote_file(data_dir: Path, source_host_id: str, rel_path: str) -> tuple
         "target_type": "file",
         "root_dir": full_path,
         "ignore_paths": [],
+        "quick_commands": [],
     }
     hosts.append(record)
     save_hosts_raw(data_dir, hosts)
@@ -404,9 +484,137 @@ def _evict_host_sessions(host_cfg: dict[str, Any]) -> None:
         _close_session_pair(client, sftp)
 
 
+def _connect_ssh_client(host_cfg: dict[str, Any], timeout: int = 10) -> Any:
+    pm = _require_paramiko()
+    client = pm.SSHClient()
+    client.set_missing_host_key_policy(pm.AutoAddPolicy())
+    connect_kwargs: dict[str, Any] = {
+        "hostname": host_cfg["host"],
+        "port": int(host_cfg.get("port", 22) or 22),
+        "username": host_cfg["username"],
+        "timeout": timeout,
+        "banner_timeout": timeout,
+        "auth_timeout": timeout,
+        "allow_agent": False,
+        "look_for_keys": False,
+    }
+    if host_cfg.get("auth_type") == "key":
+        key_path = str(Path(host_cfg.get("key_path", "")).expanduser())
+        if not Path(key_path).is_file():
+            raise ValueError(f"私钥文件不存在: {key_path}")
+        connect_kwargs["key_filename"] = key_path
+        if host_cfg.get("passphrase"):
+            connect_kwargs["passphrase"] = host_cfg["passphrase"]
+    else:
+        connect_kwargs["password"] = host_cfg.get("password", "")
+    try:
+        client.connect(**connect_kwargs)
+        return client
+    except Exception as exc:
+        try:
+            client.close()
+        except Exception:
+            pass
+        raise ValueError(f"SSH 连接失败: {exc}") from exc
+
+
+def exec_remote_command(
+    host_cfg: dict[str, Any],
+    command: str,
+    timeout: int | None = None,
+    max_output_bytes: int | None = None,
+) -> dict[str, Any]:
+    cmd = str(command or "").strip()
+    if not cmd:
+        raise ValueError("命令不能为空")
+    root_dir = posixpath.normpath(host_cfg.get("root_dir", "/") or "/")
+    if host_cfg.get("target_type") == "file":
+        cwd = posixpath.dirname(root_dir) or "/"
+    else:
+        cwd = root_dir
+    wrapped = f"cd -- {shlex.quote(cwd)} && {cmd}"
+    timeout_sec = timeout if timeout is not None else get_exec_timeout_seconds()
+    max_bytes = max_output_bytes if max_output_bytes is not None else get_exec_max_output_bytes()
+
+    client = _connect_ssh_client(host_cfg, timeout=min(10, timeout_sec))
+    started = time.monotonic()
+    stdout_buf = bytearray()
+    stderr_buf = bytearray()
+    truncated = False
+    timed_out = False
+    exit_code = -1
+
+    try:
+        stdin, stdout, _stderr = client.exec_command(wrapped, timeout=timeout_sec)
+        try:
+            stdin.close()
+        except Exception:
+            pass
+        chan = stdout.channel
+
+        def _append_chunk(buf: bytearray, chunk: bytes) -> None:
+            nonlocal truncated
+            if not chunk:
+                return
+            remaining = max_bytes - (len(stdout_buf) + len(stderr_buf))
+            if remaining <= 0:
+                truncated = True
+                return
+            if len(chunk) > remaining:
+                buf.extend(chunk[:remaining])
+                truncated = True
+            else:
+                buf.extend(chunk)
+
+        while True:
+            did_read = False
+            while chan.recv_ready():
+                _append_chunk(stdout_buf, chan.recv(4096))
+                did_read = True
+            while chan.recv_stderr_ready():
+                _append_chunk(stderr_buf, chan.recv_stderr(4096))
+                did_read = True
+            if chan.exit_status_ready() and not chan.recv_ready() and not chan.recv_stderr_ready():
+                break
+            if (time.monotonic() - started) >= timeout_sec:
+                timed_out = True
+                try:
+                    chan.close()
+                except Exception:
+                    pass
+                break
+            if not did_read:
+                time.sleep(0.02)
+
+        if not timed_out:
+            while chan.recv_ready():
+                _append_chunk(stdout_buf, chan.recv(4096))
+            while chan.recv_stderr_ready():
+                _append_chunk(stderr_buf, chan.recv_stderr(4096))
+            exit_code = int(chan.recv_exit_status())
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "host": host_cfg.get("name", ""),
+        "cwd": cwd,
+        "command": cmd,
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "truncated": truncated,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "stdout": stdout_buf.decode("utf-8", errors="replace"),
+        "stderr": stderr_buf.decode("utf-8", errors="replace"),
+    }
+
+
 @contextmanager
 def open_sftp_session(host_cfg: dict[str, Any], timeout: int = 10) -> Iterator[Any]:
-    pm = _require_paramiko()
+    _require_paramiko()
     key = _host_pool_key(host_cfg)
     client = None
     sftp = None
@@ -426,30 +634,8 @@ def open_sftp_session(host_cfg: dict[str, Any], timeout: int = 10) -> Iterator[A
             _SFTP_POOL.pop(key, None)
 
     if client is None or sftp is None:
-        client = pm.SSHClient()
-        client.set_missing_host_key_policy(pm.AutoAddPolicy())
-        connect_kwargs: dict[str, Any] = {
-            "hostname": host_cfg["host"],
-            "port": int(host_cfg.get("port", 22) or 22),
-            "username": host_cfg["username"],
-            "timeout": timeout,
-            "banner_timeout": timeout,
-            "auth_timeout": timeout,
-            "allow_agent": False,
-            "look_for_keys": False,
-        }
-        if host_cfg.get("auth_type") == "key":
-            key_path = str(Path(host_cfg.get("key_path", "")).expanduser())
-            if not Path(key_path).is_file():
-                raise ValueError(f"私钥文件不存在: {key_path}")
-            connect_kwargs["key_filename"] = key_path
-            if host_cfg.get("passphrase"):
-                connect_kwargs["passphrase"] = host_cfg["passphrase"]
-        else:
-            connect_kwargs["password"] = host_cfg.get("password", "")
-
         try:
-            client.connect(**connect_kwargs)
+            client = _connect_ssh_client(host_cfg, timeout=timeout)
             sftp = client.open_sftp()
         except ValueError:
             _close_session_pair(client, sftp)

@@ -138,6 +138,13 @@ def is_local_workspace_enabled() -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+def is_remote_exec_enabled() -> bool:
+    if get_auth_password():
+        return True
+    raw = os.environ.get("ENABLE_REMOTE_EXEC", "false").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def _require_local_workspace_enabled() -> None:
     if not is_local_workspace_enabled():
         raise ValueError("已关闭本地工作区，请先选择或添加远程主机")

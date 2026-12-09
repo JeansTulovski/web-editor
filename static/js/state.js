@@ -5,6 +5,7 @@ export const state = {
   treeLoading: false,
   treeError: "",
   localWorkspaceEnabled: false,
+  remoteExecEnabled: false,
   currentHost: "",
   activeFileHost: "",
   hosts: [],
@@ -104,6 +105,7 @@ export const els = {
   hostKeyPath: document.getElementById("host-key-path"),
   hostPassphrase: document.getElementById("host-key-cred"),
   hostIgnorePaths: document.getElementById("host-ignore-paths"),
+  hostQuickCommands: document.getElementById("host-quick-commands"),
   hostTestMsg: document.getElementById("host-test-msg"),
   btnHostSave: document.getElementById("btn-host-save"),
   btnHostSaveCopy: document.getElementById("btn-host-save-copy"),
@@ -122,6 +124,7 @@ export const els = {
   findCount: document.getElementById("find-count"),
   btnUndo: document.getElementById("btn-undo"),
   btnHistory: document.getElementById("btn-history"),
+  btnExec: document.getElementById("btn-exec"),
 };
 
 export async function api(url, options = {}) {
