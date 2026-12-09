@@ -13,7 +13,6 @@ import subprocess
 import time
 import urllib.parse
 from http import HTTPStatus
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -103,6 +102,14 @@ def _verify_session_token(password: str, token: str) -> bool:
     return hmac.compare_digest(expected_sig, sig)
 
 
+def _extract_cookie(cookie_header: str, name: str) -> str:
+    for part in cookie_header.split(";"):
+        k, sep, v = part.strip().partition("=")
+        if sep and k.strip() == name:
+            return v.strip().strip('"')
+    return ""
+
+
 class EditorHandler(BaseHTTPRequestHandler):
     server_version = "LocalWebEditor/1.0"
 
@@ -115,14 +122,9 @@ class EditorHandler(BaseHTTPRequestHandler):
             return True
         cookie_header = self.headers.get("Cookie", "")
         if cookie_header:
-            try:
-                jar = SimpleCookie()
-                jar.load(cookie_header)
-                morsel = jar.get(SESSION_COOKIE_NAME)
-                if morsel and _verify_session_token(expected, morsel.value):
-                    return True
-            except Exception:
-                pass
+            token = _extract_cookie(cookie_header, SESSION_COOKIE_NAME)
+            if token and _verify_session_token(expected, token):
+                return True
         auth_header = self.headers.get("Authorization", "")
         if auth_header.startswith("Basic "):
             try:
@@ -145,6 +147,7 @@ class EditorHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -451,6 +454,7 @@ class EditorHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Set-Cookie", f"{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
             self.end_headers()
             self.wfile.write(body)
@@ -490,6 +494,7 @@ class EditorHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(resp_bytes)))
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Set-Cookie", cookie_val)
             self.end_headers()
             self.wfile.write(resp_bytes)

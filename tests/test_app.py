@@ -914,7 +914,7 @@ class WebEditorTests(unittest.TestCase):
 
                 hosts_req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/hosts",
-                    headers={"Cookie": cookie_pair},
+                    headers={"Cookie": f'bad:name=foo/bar; stay_login=1; {cookie_pair}; dsm_id="a:b/c"'},
                 )
                 with urllib.request.urlopen(hosts_req) as resp:
                     self.assertEqual(resp.status, 200)
