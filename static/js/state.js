@@ -45,7 +45,7 @@ export const els = {
   codeStage: document.querySelector(".code-stage"),
   rulesPane: document.getElementById("rules-pane"),
   previewPane: document.getElementById("preview-pane"),
-  editor: document.getElementById("code-editor"),
+  editor: document.getElementById("ed-pad"),
   codeHighlight: document.getElementById("code-highlight"),
   lineNumbers: document.getElementById("line-numbers"),
   statusValidation: document.getElementById("status-validation"),
@@ -87,7 +87,7 @@ export const els = {
   hostForm: document.getElementById("host-form"),
   hostId: document.getElementById("host-id"),
   hostCopyFromId: document.getElementById("host-copy-from-id"),
-  hostName: document.getElementById("host-name"),
+  hostName: document.getElementById("host-alias"),
   hostIp: document.getElementById("host-ip"),
   hostPort: document.getElementById("host-port"),
   hostUser: document.getElementById("host-acct"),
@@ -170,3 +170,17 @@ export function setMobileSidebar(open) {
   if (els.sidebar) els.sidebar.classList.toggle("open", open);
   if (els.sidebarBackdrop) els.sidebarBackdrop.classList.toggle("hidden", !open);
 }
+
+export function setModalActive(modalEl, active) {
+  if (!modalEl) return;
+  modalEl.classList.toggle("hidden", !active);
+  modalEl.inert = !active;
+  modalEl.querySelectorAll("input, select, textarea").forEach((el) => {
+    el.disabled = !active;
+  });
+}
+
+// Isolate hidden modal inputs on initial load so mobile Safari does not scan them as a form.
+setModalActive(els.hostsModal, false);
+setModalActive(els.gitModal, false);
+setModalActive(document.getElementById("app-dialog-modal"), false);

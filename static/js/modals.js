@@ -1,4 +1,4 @@
-import { state, els, api, setStatus, escapeHtml, updateDirtyBadge, isDirty } from "./state.js";
+import { state, els, api, setStatus, escapeHtml, updateDirtyBadge, isDirty, setModalActive } from "./state.js";
 import { syncAndRenderEditor, pushUndoState, syncCommittedSnapshot, updateLineNumbers } from "./editor.js";
 import { validateCurrent, applyValidation } from "./files.js";
 import { renderRulesTable, renderMarkdownPreview } from "./rules.js";
@@ -536,9 +536,9 @@ document.getElementById("btn-git").addEventListener("click", async () => {
     const list = git.changes.length ? git.changes.join("\n") : "工作区干净，无未提交改动";
     els.gitInfo.textContent = `分支: ${git.branch}\n远端: ${git.has_remote ? "已配置" : "未配置"}\n\n${list}`;
   }
-  els.gitModal.classList.remove("hidden");
+  setModalActive(els.gitModal, true);
 });
-document.getElementById("btn-git-close").addEventListener("click", () => els.gitModal.classList.add("hidden"));
+document.getElementById("btn-git-close").addEventListener("click", () => setModalActive(els.gitModal, false));
 
 
 document.getElementById("btn-git-commit").addEventListener("click", () => doGitSync(false));

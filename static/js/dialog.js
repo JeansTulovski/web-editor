@@ -1,3 +1,5 @@
+import { setModalActive } from "./state.js";
+
 let bound = false;
 let activeResolve = null;
 let activeMode = "confirm";
@@ -16,7 +18,7 @@ function getDialogEls() {
 
 function closeDialog(confirmed) {
   const d = getDialogEls();
-  d.modal.classList.add("hidden");
+  setModalActive(d.modal, false);
   const resolve = activeResolve;
   const mode = activeMode;
   activeResolve = null;
@@ -76,7 +78,8 @@ export function showConfirm({
   d.btnOk.textContent = confirmText;
   d.btnOk.classList.toggle("btn-danger", Boolean(danger));
   d.btnOk.classList.toggle("btn-primary", !danger);
-  d.modal.classList.remove("hidden");
+  setModalActive(d.modal, true);
+  d.input.disabled = true;
   d.btnOk.focus();
 
   return new Promise((resolve) => {
@@ -106,7 +109,7 @@ export function showPrompt({
   d.btnOk.textContent = confirmText;
   d.btnOk.classList.remove("btn-danger");
   d.btnOk.classList.add("btn-primary");
-  d.modal.classList.remove("hidden");
+  setModalActive(d.modal, true);
   d.input.focus();
   d.input.select?.();
 

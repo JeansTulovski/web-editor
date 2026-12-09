@@ -1,4 +1,4 @@
-import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, isDirty, updateDirtyBadge, showPane } from "./state.js";
+import { PINNED_HOST_VALUE, state, els, api, setStatus, escapeHtml, isDirty, updateDirtyBadge, showPane, setModalActive } from "./state.js";
 import { refreshFiles, openFile } from "./files.js";
 import { updateLineNumbers } from "./editor.js";
 import { refreshGitStatus } from "./modals.js";
@@ -303,11 +303,11 @@ document.getElementById("btn-hosts").addEventListener("click", async () => {
   await refreshHosts();
   renderHostsModalList();
   resetHostForm();
-  els.hostsModal.classList.remove("hidden");
+  setModalActive(els.hostsModal, true);
 });
-document.getElementById("btn-hosts-close").addEventListener("click", () => els.hostsModal.classList.add("hidden"));
+document.getElementById("btn-hosts-close").addEventListener("click", () => setModalActive(els.hostsModal, false));
 els.hostsModal.addEventListener("click", (e) => {
-  if (e.target === els.hostsModal) els.hostsModal.classList.add("hidden");
+  if (e.target === els.hostsModal) setModalActive(els.hostsModal, false);
 });
 els.hostAuthType.addEventListener("change", toggleHostAuthFields);
 if (els.hostTargetType) els.hostTargetType.addEventListener("change", toggleHostTargetFields);

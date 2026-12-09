@@ -89,7 +89,7 @@
           <div id="line-numbers" class="line-numbers" aria-hidden="true"><span class="ln">1</span></div>
           <div class="code-stage">
             <pre id="code-highlight" class="code-highlight" aria-hidden="true"></pre>
-            <textarea id="code-editor" class="code-editor" lang="en" inputmode="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="enter" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"></textarea>
+            <textarea id="ed-pad" class="code-editor" role="presentation" data-form-type="other" lang="en" inputmode="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="enter" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"></textarea>
           </div>
         </div>
       </section>
@@ -143,7 +143,7 @@
     </main>
   </div>
 
-  <div id="git-modal" class="modal hidden">
+  <div id="git-modal" class="modal hidden" inert>
     <div class="modal-card">
       <div class="modal-header">
         <h3>Git 同步</h3>
@@ -223,7 +223,7 @@
     </div>
   </div>
 
-  <div id="hosts-modal" class="modal hidden">
+  <div id="hosts-modal" class="modal hidden" inert>
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <h3 style="margin:0;">远程主机管理（SSH / SFTP）</h3>
@@ -236,8 +236,8 @@
           <input id="host-copy-from-id" type="hidden">
           <div class="form-grid">
             <div class="form-row">
-              <span class="field-label">名称</span>
-              <input id="host-name" type="text" placeholder="例如：软路由 / 香港VPS" autocomplete="off">
+              <span class="field-label">别名</span>
+              <input id="host-alias" type="text" placeholder="例如：软路由 / 香港VPS" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
             </div>
             <div class="form-row">
               <span class="field-label">IP / 域名</span>
@@ -323,7 +323,7 @@
     </div>
   </div>
 
-  <div id="app-dialog-modal" class="modal modal-dialog hidden">
+  <div id="app-dialog-modal" class="modal modal-dialog hidden" inert>
     <div class="modal-card modal-card-dialog">
       <div class="modal-header">
         <h3 id="app-dialog-title" style="margin:0;">确认操作</h3>
