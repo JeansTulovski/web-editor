@@ -68,6 +68,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 }
 
 .sidebar-header {
+  min-height: 50px;
+  box-sizing: border-box;
   padding: 10px;
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -80,6 +82,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 .brand { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .brand span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); flex-shrink: 0; }
+.brand-logo { height: 28px; width: auto; display: block; flex-shrink: 0; object-fit: contain; }
 .sidebar-actions { display: flex; gap: 4px; flex-shrink: 0; white-space: nowrap; }
 .sidebar-actions .icon-btn { padding: 4px 7px; font-size: 11px; white-space: nowrap; }
 
@@ -161,6 +164,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: non
 .main-area { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 
 .topbar {
+  min-height: 50px;
+  box-sizing: border-box;
   padding: 10px 14px;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
@@ -302,14 +307,9 @@ body.light .btn-system.has-update { color: #b45309; }
   -webkit-appearance: none;
   appearance: none;
   border-radius: 0;
-  -webkit-user-modify: read-write-plaintext-only;
-  -webkit-user-select: text;
-  user-select: text;
-  overflow-wrap: normal;
-  word-break: normal;
   z-index: 2;
 }
-.code-editor::selection, .code-editor *::selection { background: rgba(59, 130, 246, 0.32); }
+.code-editor::selection { background: rgba(59, 130, 246, 0.32); }
 .hl-line { display: block; height: var(--editor-line-height); line-height: var(--editor-line-height); min-width: 100%; }
 .hl-line-err { background: var(--hl-err-bg); }
 .hl-line-warn { background: var(--hl-warn-bg); }

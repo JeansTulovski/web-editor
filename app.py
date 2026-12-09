@@ -455,7 +455,10 @@ class EditorHandler(BaseHTTPRequestHandler):
         ctype, _ = mimetypes.guess_type(str(target))
         data = target.read_bytes()
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", f"{ctype or 'application/octet-stream'}; charset=utf-8")
+        mime = ctype or "application/octet-stream"
+        if mime.startswith("text/") or mime in ("application/javascript", "application/json"):
+            mime = f"{mime}; charset=utf-8"
+        self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-cache")

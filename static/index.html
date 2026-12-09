@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Local Web Editor</title>
+  <title>Web Editor</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="apple-touch-icon" href="/logo.png">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -12,8 +14,8 @@
     <aside class="sidebar">
       <div class="sidebar-header">
         <div class="brand">
-          <span class="brand-dot"></span>
-          <span>Config &amp; Rule Editor</span>
+          <img src="/logo.png" alt="Web Editor" class="brand-logo">
+          <span>Web Editor</span>
         </div>
         <div class="sidebar-actions hidden">
           <button id="btn-new-file" class="icon-btn" title="新建文件">+ 文件</button>
@@ -59,6 +61,8 @@
           <button id="btn-find" class="btn" title="文件内查找 (Ctrl/Cmd+F)">查找</button>
           <button id="btn-comment" class="btn" title="批量注释选中行 (Ctrl/Cmd+/)">注释</button>
           <button id="btn-uncomment" class="btn" title="批量取消选中行注释">取消注释</button>
+          <button id="btn-indent" class="btn" title="向右缩进当前行或选中行 (Tab)">缩进</button>
+          <button id="btn-outdent" class="btn" title="向左反缩进当前行或选中行 (Shift+Tab)">反缩进</button>
           <button id="btn-undo" class="btn" title="撤回上一步修改 (Ctrl/Cmd+Z)" disabled>撤回</button>
           <button id="btn-format" class="btn">格式化</button>
           <button id="btn-save" class="btn btn-primary">保存</button>
@@ -89,7 +93,7 @@
           <div id="line-numbers" class="line-numbers" aria-hidden="true"><span class="ln">1</span></div>
           <div class="code-stage">
             <pre id="code-highlight" class="code-highlight" aria-hidden="true"></pre>
-            <div id="ed-pad" class="code-editor" contenteditable="plaintext-only" tabindex="0" role="textbox" aria-multiline="true" lang="en" inputmode="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="enter" data-form-type="other" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"></div>
+            <textarea id="ed-pad" class="code-editor" role="presentation" data-form-type="other" lang="en" inputmode="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="enter" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"></textarea>
           </div>
         </div>
       </section>
