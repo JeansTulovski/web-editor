@@ -16,6 +16,7 @@ COPY workspace.py /app/workspace.py
 COPY content_tools.py /app/content_tools.py
 COPY git_update.py /app/git_update.py
 COPY remote_hosts.py /app/remote_hosts.py
+COPY office_preview.py /app/office_preview.py
 COPY static /app/static
 COPY VERSION /app/VERSION
 COPY . /tmp/src
